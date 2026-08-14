@@ -1,0 +1,74 @@
+{
+  "tasks": [
+    {
+      "id": "sample-financial-1",
+      "text": "Reconcile monthly statement",
+      "bucket": "financial",
+      "completed": false,
+      "year": "2026",
+      "topic": "Accounts",
+      "order": { "overall": 1 }
+    },
+    {
+      "id": "sample-financial-2",
+      "text": "Renew annual insurance policy",
+      "bucket": "financial",
+      "completed": false,
+      "year": "2026",
+      "topic": "Insurance",
+      "order": { "overall": 2 }
+    },
+    {
+      "id": "sample-active-1",
+      "text": "Draft project proposal",
+      "bucket": "active",
+      "completed": false,
+      "year": "2026",
+      "topic": "Proposals",
+      "order": { "overall": 3 }
+    },
+    {
+      "id": "sample-active-2",
+      "text": "Review pull requests",
+      "bucket": "active",
+      "completed": false,
+      "year": "2026",
+      "topic": "Engineering",
+      "order": { "overall": 4 }
+    },
+    {
+      "id": "sample-next-1",
+      "text": "Plan next quarter roadmap",
+      "bucket": "next",
+      "completed": false,
+      "year": "2027",
+      "topic": "Planning",
+      "order": { "overall": 5 }
+    },
+    {
+      "id": "sample-experiment-1",
+      "text": "Prototype a new workflow automation",
+      "bucket": "experiment",
+      "completed": false,
+      "year": "2026",
+      "topic": "Automation",
+      "order": { "overall": 6 }
+    },
+    {
+      "id": "sample-someday-1",
+      "text": "Learn a new language",
+      "bucket": "someday",
+      "completed": false,
+      "topic": "Personal Growth",
+      "order": { "overall": 7 }
+    },
+    {
+      "id": "sample-done-1",
+      "text": "Set up the task list release",
+      "bucket": "done",
+      "completed": true,
+      "origin": { "bucket": "active", "year": "2026", "topic": "Engineering" },
+      "order": { "overall": 8 }
+    }
+  ]
+}

@@ -10,7 +10,13 @@
 master-task-list.html
 crates/app/seed/*.bin
 # Keep committed portfolio.loro so `include_bytes!` builds without a prior seed step
-# (rebuild anytime with `cargo xtask build-seed`)
+# (rebuild anytime with `cargo xtask build-seed`). It must only ever be built from
+# sample-portfolio.json (or another non-personal source) — never from a real export.
+
+# Personal task-portfolio exports: never commit real data, only sample-portfolio.json.
+master-task-portfolio-state-*.json
+master-task-state-*.json
+master_project_task.html
 
 
 # Node / tooling

@@ -106,7 +106,7 @@ fn build_seed(explicit: Option<String>) -> Result<(), String> {
     let root = workspace_root();
     let json_path = explicit
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("master-task-portfolio-state-2026-08-13T19-56-50-131Z.json"));
+        .unwrap_or_else(|| root.join("sample-portfolio.json"));
     let raw = fs::read_to_string(&json_path).map_err(|e| format!("read {json_path:?}: {e}"))?;
     let value: serde_json::Value =
         serde_json::from_str(&raw).map_err(|e| format!("parse json: {e}"))?;
