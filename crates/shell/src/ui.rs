@@ -142,44 +142,48 @@ impl Ui {
       <div><div class="n" id="progressCount">0%</div><div class="k">Completion</div></div>
     </div>
     <section class="add-panel">
-      <h2>Add task</h2>
       <div class="add-row">
-        <input id="addText" type="text" placeholder="New task text">
-        <select id="addBucket">
-          <option value="financial">Immediate Financial</option>
-          <option value="active">Active Projects</option>
-          <option value="next">Committed Next</option>
-          <option value="experiment">Experiments</option>
-          <option value="someday">Someday / Maybe</option>
-        </select>
-        <select id="addYear"></select>
-        <select id="addTopic"></select>
+        <input id="addText" type="text" placeholder="Add a task…">
         <button id="addBtn" type="button">Add</button>
       </div>
+      <details class="add-options">
+        <summary>Options</summary>
+        <div class="add-options-body">
+          <select id="addBucket">
+            <option value="financial">Immediate Financial</option>
+            <option value="active">Active Projects</option>
+            <option value="next">Committed Next</option>
+            <option value="experiment">Experiments</option>
+            <option value="someday">Someday / Maybe</option>
+          </select>
+          <select id="addYear"></select>
+          <select id="addTopic"></select>
+        </div>
+      </details>
     </section>
     <div id="list"></div>
-    <section class="pair-panel">
-      <h2>LAN pairing</h2>
-      <p class="pair-help">Copy/paste pairing payloads between two browsers on the same network. No QR in this release.</p>
-      <div class="pair-grid">
-        <div>
+    <details class="pair-panel">
+      <summary>Pair a device (LAN)</summary>
+      <div class="pair-body">
+        <p class="pair-help">Copy/paste pairing payloads between two browsers on the same network. No QR in this release.</p>
+        <div class="pair-flow">
           <button id="createOffer" type="button">Create offer</button>
           <label>Offer out</label>
-          <textarea id="pair-offer-out" readonly rows="4"></textarea>
+          <textarea id="pair-offer-out" readonly rows="3"></textarea>
           <label>Paste answer</label>
-          <textarea id="pair-answer-in" rows="4"></textarea>
+          <textarea id="pair-answer-in" rows="3"></textarea>
           <button id="acceptAnswer" type="button">Accept answer</button>
         </div>
-        <div>
+        <div class="pair-flow">
           <label>Paste offer</label>
-          <textarea id="pair-offer-in" rows="4"></textarea>
+          <textarea id="pair-offer-in" rows="3"></textarea>
           <button id="acceptOffer" type="button">Accept offer / create answer</button>
           <label>Answer out</label>
-          <textarea id="pair-answer-out" readonly rows="4"></textarea>
-          <button id="disconnect" type="button">Disconnect</button>
+          <textarea id="pair-answer-out" readonly rows="3"></textarea>
         </div>
+        <button id="disconnect" type="button" class="pair-disconnect">Disconnect</button>
       </div>
-    </section>
+    </details>
     <p class="footer-note">Milestone 1 is session-local: refresh reloads the embedded portfolio seed. IndexedDB persistence is deferred.</p>
   </main>
 </div>
@@ -438,8 +442,13 @@ impl Ui {
         row.append_child(&meta).ok();
 
         if !in_done {
-            let reclass = self.document.create_element("div").unwrap();
+            let reclass = self.document.create_element("details").unwrap();
             reclass.set_class_name("reclass");
+            let summary = self.document.create_element("summary").unwrap();
+            summary.set_text_content(Some("Move…"));
+            reclass.append_child(&summary).ok();
+            let reclass_body = self.document.create_element("div").unwrap();
+            reclass_body.set_class_name("reclass-body");
             let bucket_sel = self
                 .document
                 .create_element("select")
@@ -456,7 +465,7 @@ impl Ui {
                 }
                 bucket_sel.append_child(&opt).ok();
             }
-            reclass.append_child(&bucket_sel).ok();
+            reclass_body.append_child(&bucket_sel).ok();
 
             let year_sel = self
                 .document
@@ -478,7 +487,7 @@ impl Ui {
                 }
                 year_sel.append_child(&opt).ok();
             }
-            reclass.append_child(&year_sel).ok();
+            reclass_body.append_child(&year_sel).ok();
 
             let topic_sel = self
                 .document
@@ -500,7 +509,8 @@ impl Ui {
                 }
                 topic_sel.append_child(&opt).ok();
             }
-            reclass.append_child(&topic_sel).ok();
+            reclass_body.append_child(&topic_sel).ok();
+            reclass.append_child(&reclass_body).ok();
             row.append_child(&reclass).ok();
         }
 
@@ -614,49 +624,25 @@ where
         let emit2 = emit.clone();
         let doc = document.clone();
         let closure = Closure::wrap(Box::new(move |_ev: Event| {
-            let text = doc
-                .get_element_by_id("addText")
-                .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
-                .map(|i| i.value())
-                .unwrap_or_default();
-            let Ok(text) = TaskText::try_new(text) else {
-                return;
-            };
-            let bucket = doc
-                .get_element_by_id("addBucket")
-                .and_then(|e| e.dyn_into::<HtmlSelectElement>().ok())
-                .and_then(|s| Bucket::parse(&s.value()))
-                .unwrap_or(Bucket::ActiveProjects);
-            let year = doc
-                .get_element_by_id("addYear")
-                .and_then(|e| e.dyn_into::<HtmlSelectElement>().ok())
-                .and_then(|s| {
-                    let v = s.value();
-                    if v.is_empty() {
-                        None
-                    } else {
-                        Year::try_new(v).ok()
-                    }
-                });
-            let topic = doc
-                .get_element_by_id("addTopic")
-                .and_then(|e| e.dyn_into::<HtmlSelectElement>().ok())
-                .and_then(|s| {
-                    let v = s.value();
-                    if v.is_empty() {
-                        None
-                    } else {
-                        Some(TopicId::new(v))
-                    }
-                });
-            emit2.borrow_mut()(UiEvent::Command(Command::AddTask {
-                text,
-                bucket,
-                year,
-                topic,
-            }));
+            submit_add_task(&doc, &emit2);
         }) as Box<dyn FnMut(Event)>);
         btn.add_event_listener_with_callback("click", closure.as_ref().unchecked_ref())
+            .ok();
+        closure.forget();
+    }
+
+    // Enter in the add field submits, mirroring the Add button.
+    if let Some(input) = document.get_element_by_id("addText") {
+        let emit2 = emit.clone();
+        let doc = document.clone();
+        let closure = Closure::wrap(Box::new(move |ev: web_sys::KeyboardEvent| {
+            if ev.key() == "Enter" {
+                ev.prevent_default();
+                submit_add_task(&doc, &emit2);
+            }
+        }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
+        input
+            .add_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref())
             .ok();
         closure.forget();
     }
@@ -829,6 +815,57 @@ where
         list.add_event_listener_with_callback("drop", drop.as_ref().unchecked_ref())
             .ok();
         drop.forget();
+    }
+}
+
+/// Read the add-task fields, emit an `AddTask` command, then clear the text input.
+/// Shared by the Add button click and the Enter keydown on `#addText`.
+fn submit_add_task<F>(document: &Document, emit: &std::rc::Rc<std::cell::RefCell<F>>)
+where
+    F: FnMut(UiEvent) + 'static,
+{
+    let input = document
+        .get_element_by_id("addText")
+        .and_then(|e| e.dyn_into::<HtmlInputElement>().ok());
+    let text = input.as_ref().map(|i| i.value()).unwrap_or_default();
+    let Ok(text) = TaskText::try_new(text) else {
+        return;
+    };
+    let bucket = document
+        .get_element_by_id("addBucket")
+        .and_then(|e| e.dyn_into::<HtmlSelectElement>().ok())
+        .and_then(|s| Bucket::parse(&s.value()))
+        .unwrap_or(Bucket::ActiveProjects);
+    let year = document
+        .get_element_by_id("addYear")
+        .and_then(|e| e.dyn_into::<HtmlSelectElement>().ok())
+        .and_then(|s| {
+            let v = s.value();
+            if v.is_empty() {
+                None
+            } else {
+                Year::try_new(v).ok()
+            }
+        });
+    let topic = document
+        .get_element_by_id("addTopic")
+        .and_then(|e| e.dyn_into::<HtmlSelectElement>().ok())
+        .and_then(|s| {
+            let v = s.value();
+            if v.is_empty() {
+                None
+            } else {
+                Some(TopicId::new(v))
+            }
+        });
+    emit.borrow_mut()(UiEvent::Command(Command::AddTask {
+        text,
+        bucket,
+        year,
+        topic,
+    }));
+    if let Some(i) = input {
+        i.set_value("");
     }
 }
 
