@@ -14,8 +14,7 @@ crates/app/seed/*.bin
 # sample-portfolio.json (or another non-personal source) — never from a real export.
 
 # Personal task-portfolio exports: never commit real data, only sample-portfolio.json.
-master-task-portfolio-state-*.json
-master-task-state-*.json
+master-task-portfolio.json
 master_project_task.html
 
 
