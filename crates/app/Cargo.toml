@@ -1,0 +1,18 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "WASM entry crate for Master Task List"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+core = { workspace = true }
+shell = { workspace = true }
+wasm-bindgen = { workspace = true }
+console_error_panic_hook = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true }

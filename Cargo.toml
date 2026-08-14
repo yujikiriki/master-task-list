@@ -1,0 +1,78 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/shell",
+    "crates/app",
+    "xtask",
+]
+default-members = ["crates/core", "crates/shell", "crates/app", "xtask"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT OR Apache-2.0"
+version = "0.1.0"
+
+[workspace.dependencies]
+core = { path = "crates/core" }
+shell = { path = "crates/shell" }
+loro = "1.13.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde", "js"] }
+getrandom = { version = "0.2", features = ["js"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Document",
+    "Element",
+    "HtmlElement",
+    "HtmlInputElement",
+    "HtmlSelectElement",
+    "HtmlButtonElement",
+    "HtmlTextAreaElement",
+    "HtmlDivElement",
+    "Node",
+    "NodeList",
+    "Text",
+    "Event",
+    "EventTarget",
+    "MouseEvent",
+    "DragEvent",
+    "DataTransfer",
+    "KeyboardEvent",
+    "InputEvent",
+    "DomTokenList",
+    "CssStyleDeclaration",
+    "console",
+    "Navigator",
+    "Location",
+    "RtcPeerConnection",
+    "RtcConfiguration",
+    "RtcIceServer",
+    "RtcDataChannel",
+    "RtcDataChannelEvent",
+    "RtcDataChannelInit",
+    "RtcDataChannelState",
+    "RtcDataChannelType",
+    "RtcSessionDescription",
+    "RtcSessionDescriptionInit",
+    "RtcSdpType",
+    "RtcIceCandidate",
+    "RtcIceCandidateInit",
+    "RtcPeerConnectionIceEvent",
+    "RtcIceConnectionState",
+    "RtcIceGatheringState",
+    "RtcSignalingState",
+    "MessageEvent",
+    "DataTransfer",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
