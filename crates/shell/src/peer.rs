@@ -14,37 +14,41 @@ use web_sys::{
     RtcPeerConnection, RtcSdpType, RtcSessionDescriptionInit,
 };
 
+use crate::frame::{wrap_snapshot_frame, wrap_update_frame};
 use crate::pairing::{self, PairingRole};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PeerStatus {
-    Idle,
+    Disconnected,
+    Pairing,
     Connecting,
     Connected,
-    Disconnected,
-    Failed,
+    Syncing,
+    Synced,
+    Error,
 }
 
-pub const FRAME_SNAPSHOT: u8 = 1;
-pub const FRAME_UPDATE: u8 = 2;
+impl PeerStatus {
+    pub fn as_label(self) -> &'static str {
+        match self {
+            Self::Disconnected => "Disconnected",
+            Self::Pairing => "Pairing",
+            Self::Connecting => "Connecting",
+            Self::Connected => "Connected",
+            Self::Syncing => "Syncing",
+            Self::Synced => "Synced",
+            Self::Error => "Error",
+        }
+    }
 
-pub fn wrap_snapshot_frame(bytes: Vec<u8>) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len() + 1);
-    out.push(FRAME_SNAPSHOT);
-    out.extend(bytes);
-    out
-}
+    /// Local nickname is shown whenever a peer session exists.
+    pub fn shows_device_label(self) -> bool {
+        !matches!(self, Self::Disconnected | Self::Error)
+    }
 
-pub fn wrap_update_frame(bytes: Vec<u8>) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len() + 1);
-    out.push(FRAME_UPDATE);
-    out.extend(bytes);
-    out
-}
-
-pub fn parse_frame(bytes: &[u8]) -> Option<(u8, &[u8])> {
-    let (kind, rest) = bytes.split_first()?;
-    Some((*kind, rest))
+    pub fn can_send_update(self) -> bool {
+        matches!(self, Self::Connected | Self::Syncing | Self::Synced)
+    }
 }
 
 type Callbacks = Rc<RefCell<PeerCallbacks>>;
@@ -56,6 +60,7 @@ struct PeerCallbacks {
     on_error: Option<Box<dyn FnMut(String)>>,
 }
 
+#[derive(Clone)]
 pub struct PeerSession {
     pc: RtcPeerConnection,
     channel: Rc<RefCell<Option<RtcDataChannel>>>,
@@ -79,7 +84,7 @@ impl PeerSession {
         Ok(Self {
             pc,
             channel: Rc::new(RefCell::new(None)),
-            status: Rc::new(RefCell::new(PeerStatus::Idle)),
+            status: Rc::new(RefCell::new(PeerStatus::Disconnected)),
             pending_ice: Rc::new(RefCell::new(Vec::new())),
             callbacks,
         })
@@ -105,11 +110,16 @@ impl PeerSession {
         self.callbacks.borrow_mut().on_error = Some(Box::new(cb));
     }
 
-    fn set_status(&self, status: PeerStatus) {
-        *self.status.borrow_mut() = status;
+    pub fn set_status(&self, status: PeerStatus) {
+        self.replace_status(status);
         if let Some(cb) = self.callbacks.borrow_mut().on_status.as_mut() {
             cb(status);
         }
+    }
+
+    /// Update status without invoking the `on_status` callback (avoids RefCell re-entry).
+    pub fn replace_status(&self, status: PeerStatus) {
+        *self.status.borrow_mut() = status;
     }
 
     fn wire_channel(&self, channel: &RtcDataChannel) {
@@ -158,7 +168,7 @@ impl PeerSession {
     }
 
     pub async fn create_offer_payload(&self) -> Result<String, String> {
-        self.set_status(PeerStatus::Connecting);
+        self.set_status(PeerStatus::Pairing);
         *self.pending_ice.borrow_mut() = Vec::new();
         self.collect_ice();
 
@@ -182,6 +192,7 @@ impl PeerSession {
         JsFuture::from(self.pc.set_local_description(&desc))
             .await
             .map_err(|e| format!("setLocalDescription: {e:?}"))?;
+        self.set_status(PeerStatus::Connecting);
         wait_ice_gathering(&self.pc).await?;
         let sdp = self
             .pc
@@ -193,7 +204,7 @@ impl PeerSession {
     }
 
     pub async fn accept_offer_create_answer(&self, offer_raw: &str) -> Result<String, String> {
-        self.set_status(PeerStatus::Connecting);
+        self.set_status(PeerStatus::Pairing);
         *self.pending_ice.borrow_mut() = Vec::new();
         self.collect_ice();
 
@@ -202,55 +213,11 @@ impl PeerSession {
             return Err("expected an offer pairing payload".into());
         }
 
-        let callbacks = self.callbacks.clone();
-        let status = self.status.clone();
-        let session_channel = self.channel.clone();
-
+        let session = self.clone();
         let on_data = Closure::wrap(Box::new(move |ev: web_sys::RtcDataChannelEvent| {
             let channel = ev.channel();
-            channel.set_binary_type(web_sys::RtcDataChannelType::Arraybuffer);
-            let callbacks_m = callbacks.clone();
-            let msg = Closure::wrap(Box::new(move |ev: MessageEvent| {
-                let mut cbs = callbacks_m.borrow_mut();
-                if let Ok(buf) = ev.data().dyn_into::<js_sys::ArrayBuffer>() {
-                    let bytes = Uint8Array::new(&buf).to_vec();
-                    if let Some(cb) = cbs.on_message.as_mut() {
-                        cb(bytes);
-                    }
-                } else if let Some(cb) = cbs.on_error.as_mut() {
-                    cb("unsupported DataChannel message type".into());
-                }
-            }) as Box<dyn FnMut(MessageEvent)>);
-            channel.set_onmessage(Some(msg.as_ref().unchecked_ref()));
-            msg.forget();
-
-            let callbacks_o = callbacks.clone();
-            let status_o = status.clone();
-            let open = Closure::wrap(Box::new(move || {
-                *status_o.borrow_mut() = PeerStatus::Connected;
-                let mut cbs = callbacks_o.borrow_mut();
-                if let Some(cb) = cbs.on_status.as_mut() {
-                    cb(PeerStatus::Connected);
-                }
-                if let Some(cb) = cbs.on_open.as_mut() {
-                    cb();
-                }
-            }) as Box<dyn FnMut()>);
-            channel.set_onopen(Some(open.as_ref().unchecked_ref()));
-            open.forget();
-
-            let callbacks_c = callbacks.clone();
-            let status_c = status.clone();
-            let close = Closure::wrap(Box::new(move || {
-                *status_c.borrow_mut() = PeerStatus::Disconnected;
-                if let Some(cb) = callbacks_c.borrow_mut().on_status.as_mut() {
-                    cb(PeerStatus::Disconnected);
-                }
-            }) as Box<dyn FnMut()>);
-            channel.set_onclose(Some(close.as_ref().unchecked_ref()));
-            close.forget();
-
-            *session_channel.borrow_mut() = Some(channel);
+            session.wire_channel(&channel);
+            *session.channel.borrow_mut() = Some(channel);
         }) as Box<dyn FnMut(web_sys::RtcDataChannelEvent)>);
         self.pc
             .set_ondatachannel(Some(on_data.as_ref().unchecked_ref()));
@@ -277,6 +244,7 @@ impl PeerSession {
         JsFuture::from(self.pc.set_local_description(&local))
             .await
             .map_err(|e| format!("setLocalDescription(answer): {e:?}"))?;
+        self.set_status(PeerStatus::Connecting);
         wait_ice_gathering(&self.pc).await?;
         let sdp = self
             .pc
@@ -297,6 +265,7 @@ impl PeerSession {
         JsFuture::from(self.pc.set_remote_description(&remote))
             .await
             .map_err(|e| format!("setRemoteDescription(answer): {e:?}"))?;
+        self.set_status(PeerStatus::Connecting);
         for c in &answer.ice_candidates {
             let _ = add_ice_candidate(&self.pc, c).await;
         }
@@ -352,7 +321,7 @@ async fn wait_ice_gathering(pc: &RtcPeerConnection) -> Result<(), String> {
     if pc.ice_gathering_state() == RtcIceGatheringState::Complete {
         return Ok(());
     }
-    let promise = Promise::new(&mut |resolve, _reject| {
+    let gather_promise = Promise::new(&mut |resolve, _reject| {
         let resolve_fn = resolve.clone();
         let pc2 = pc.clone();
         let closure = Closure::wrap(Box::new(move || {
@@ -363,7 +332,27 @@ async fn wait_ice_gathering(pc: &RtcPeerConnection) -> Result<(), String> {
         pc.set_onicegatheringstatechange(Some(closure.as_ref().unchecked_ref()));
         closure.forget();
     });
-    JsFuture::from(promise)
+
+    let timeout_promise = Promise::new(&mut |resolve, _reject| {
+        let resolve_fn = resolve.clone();
+        let closure = Closure::once(move || {
+            let _ = resolve_fn.call0(&JsValue::NULL);
+        });
+        if let Some(window) = web_sys::window() {
+            window
+                .set_timeout_with_callback_and_timeout_and_arguments_0(
+                    closure.as_ref().unchecked_ref(),
+                    8000,
+                )
+                .ok();
+        }
+        closure.forget();
+    });
+
+    let promises = Array::new();
+    promises.push(&gather_promise);
+    promises.push(&timeout_promise);
+    JsFuture::from(Promise::race(&promises))
         .await
         .map_err(|e| format!("ice gather wait: {e:?}"))?;
     Ok(())

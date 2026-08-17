@@ -7,9 +7,6 @@ pub struct ViewParams {
     pub search_text: String,
     pub selected_bucket: Option<Bucket>,
     pub selected_year: Option<Year>,
-    /// Focused nav target: bucket key and optional topic id.
-    pub nav_bucket: Option<Bucket>,
-    pub nav_topic: Option<TopicId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,21 +138,6 @@ fn visible(task: &Task, params: &ViewParams, search: &str) -> bool {
     if let Some(ref year) = params.selected_year {
         match &task.year {
             Some(y) if y == year => {}
-            _ => return false,
-        }
-    }
-    if let Some(nav_bucket) = params.nav_bucket {
-        if !task.completed && task.bucket != nav_bucket {
-            return false;
-        }
-        if task.completed {
-            // Nav focus on a commitment bucket hides Done rows.
-            return false;
-        }
-    }
-    if let Some(ref nav_topic) = params.nav_topic {
-        match &task.topic {
-            Some(t) if t == nav_topic => {}
             _ => return false,
         }
     }

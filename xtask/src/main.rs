@@ -1,5 +1,6 @@
 //! xtask: boundary check, build-seed, pack-html.
 
+use base64::Engine;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -44,23 +45,17 @@ fn workspace_root() -> PathBuf {
 fn check_boundary() -> Result<(), String> {
     let core_toml = workspace_root().join("crates/core/Cargo.toml");
     let text = fs::read_to_string(&core_toml).map_err(|e| e.to_string())?;
+    let manifest: toml::Value = toml::from_str(&text).map_err(|e| e.to_string())?;
+    let deps = manifest
+        .get("dependencies")
+        .and_then(|v| v.as_table())
+        .cloned()
+        .unwrap_or_default();
     let forbidden = ["loro", "web-sys", "js-sys", "wasm-bindgen", "getrandom"];
     let mut leaks = Vec::new();
     for dep in forbidden {
-        // Match dependency keys, not random mentions in comments if possible.
-        for line in text.lines() {
-            let trimmed = line.trim();
-            if trimmed.starts_with('#') {
-                continue;
-            }
-            if trimmed.starts_with(dep)
-                || trimmed.contains(&format!("{dep} "))
-                || trimmed.contains(&format!("{dep}="))
-                || trimmed.contains(&format!("{dep} ="))
-            {
-                leaks.push(dep);
-                break;
-            }
+        if deps.contains_key(dep) {
+            leaks.push(dep);
         }
     }
     // Also scan core sources for forbidden crate imports.
@@ -261,9 +256,12 @@ fn pack_html() -> Result<(), String> {
     }
 
     let js = fs::read_to_string(root.join("pkg/app.js")).map_err(|e| e.to_string())?;
+    if !js.contains("initSync") {
+        return Err("pkg/app.js missing initSync export — wasm-bindgen glue may have changed".into());
+    }
     let wasm = fs::read(root.join("pkg/app_bg.wasm")).map_err(|e| e.to_string())?;
     let css = fs::read_to_string(root.join("web/styles.css")).map_err(|e| e.to_string())?;
-    let wasm_b64 = base64_encode(&wasm);
+    let wasm_b64 = base64::engine::general_purpose::STANDARD.encode(&wasm);
 
     // Rewrite init to load from inline base64 instead of fetch.
     let inline_js = format!(
@@ -314,27 +312,27 @@ __mtl_boot().catch(err => {{
     Ok(())
 }
 
-fn base64_encode(bytes: &[u8]) -> String {
-    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
-    for chunk in bytes.chunks(3) {
-        let mut buf = [0u8; 3];
-        for (i, b) in chunk.iter().enumerate() {
-            buf[i] = *b;
-        }
-        let n = ((buf[0] as u32) << 16) | ((buf[1] as u32) << 8) | (buf[2] as u32);
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[((n >> 6) & 63) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(n & 63) as usize] as char
-        } else {
-            '='
-        });
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_portfolio_seed_counts() {
+        let raw = include_str!("../../sample-portfolio.json");
+        let value: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let state = portfolio_to_task_state(&value).unwrap();
+        assert_eq!(state.tasks.len(), 8);
+        assert_eq!(state.topics.len(), 7);
     }
-    out
+
+    #[test]
+    fn base64_round_trip() {
+        use base64::Engine;
+        let bytes = b"hello wasm pack";
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        assert_eq!(decoded, bytes);
+    }
 }

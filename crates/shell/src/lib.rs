@@ -1,18 +1,31 @@
-//! Imperative shell: CRDT, peer, pairing, UI.
+//! Imperative shell: CRDT, peer, pairing, UI, LocalStore.
 
 pub mod crdt;
+pub mod frame;
 pub mod pairing;
+pub mod store;
 
 #[cfg(target_arch = "wasm32")]
 pub mod peer;
 #[cfg(target_arch = "wasm32")]
 pub mod ui;
 
-pub use crdt::{CrdtDoc, ImportError, Origin};
+pub use crdt::{ApplyError, CrdtDoc, ImportError, Origin};
+pub use frame::{
+    parse_frame, wrap_snapshot_frame, wrap_update_frame, FRAME_SNAPSHOT, FRAME_UPDATE,
+};
 pub use pairing::{decode_payload, encode_payload, PairingError, PairingPayload, PairingRole};
+pub use store::{
+    select_recovery, LocalStoreRecord, RecoveryOutcome, StoreError, DEFAULT_DEVICE_LABEL,
+};
 
 #[cfg(target_arch = "wasm32")]
-pub use peer::{parse_frame, PeerSession, PeerStatus, FRAME_SNAPSHOT, FRAME_UPDATE};
+pub use store::LocalStore;
+
+#[cfg(target_arch = "wasm32")]
+pub use peer::PeerSession;
+#[cfg(target_arch = "wasm32")]
+pub use peer::PeerStatus;
 #[cfg(target_arch = "wasm32")]
 pub use ui::{bind_delegated, Ui, UiEvent};
 

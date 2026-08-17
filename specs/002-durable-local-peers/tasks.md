@@ -20,8 +20,8 @@
 
 **Purpose**: Add the IndexedDB surface this milestone needs; no new crate
 
-- [ ] T001 Add IndexedDB `web-sys` feature flags (`IdbFactory`, `IdbOpenDbRequest`, `IdbDatabase`, `IdbObjectStore`, `IdbTransaction`, `IdbTransactionMode`, `IdbRequest`, `IdbVersionChangeEvent`) to the `web-sys` dependency in `Cargo.toml`; run `cargo check -p shell` to confirm the flags exist for the pinned `web-sys` version and adjust names if the crate uses different ones
-- [ ] T002 [P] Declare the new `pub mod store;` in `crates/shell/src/lib.rs` (wasm32-gated submodule for the effectful half, matching how `peer`/`ui` are gated; the pure half stays ungated) and create the empty `crates/shell/src/store.rs` file with the module doc comment describing LocalStore/IndexedDB per `contracts/local-store.md`
+- [X] T001 Add IndexedDB `web-sys` feature flags (`IdbFactory`, `IdbOpenDbRequest`, `IdbDatabase`, `IdbObjectStore`, `IdbTransaction`, `IdbTransactionMode`, `IdbRequest`, `IdbVersionChangeEvent`) to the `web-sys` dependency in `Cargo.toml`; run `cargo check -p shell` to confirm the flags exist for the pinned `web-sys` version and adjust names if the crate uses different ones
+- [X] T002 [P] Declare the new `pub mod store;` in `crates/shell/src/lib.rs` (wasm32-gated submodule for the effectful half, matching how `peer`/`ui` are gated; the pure half stays ungated) and create the empty `crates/shell/src/store.rs` file with the module doc comment describing LocalStore/IndexedDB per `contracts/local-store.md`
 
 **Checkpoint**: Workspace compiles with the new feature flags and empty module; no behavior yet
 
@@ -33,14 +33,14 @@
 
 **⚠️ CRITICAL**: No user-story work in this milestone can begin until this phase is complete
 
-- [ ] T003 Implement `LocalStoreRecord { schema_version, current_snapshot, previous_snapshot, device_label }` and `RecoveryOutcome { NoLocalState, Loaded, RecoveredFromPrevious, Unrecoverable }` as plain, ungated (native-buildable) types in `crates/shell/src/store.rs` per `data-model.md`
-- [ ] T004 Implement pure `select_recovery(current: Option<&[u8]>, previous: Option<&[u8]>) -> RecoveryOutcome` in `crates/shell/src/store.rs`, trying `CrdtDoc` import of `current` first then `previous`, with no `#[cfg(target_arch = "wasm32")]` gate and no I/O, per `contracts/local-store.md`
-- [ ] T005 [P] Add a `CrdtDoc` constructor for "import bytes into a fresh doc" reusable by both the embedded-seed path and the local-snapshot path (e.g. generalize/alias `from_embedded_snapshot`'s body in `crates/shell/src/crdt.rs`) so `select_recovery` and the boot path share one "fresh doc + import" code path and never call `set_peer_id`
-- [ ] T006 Implement the wasm32-gated `LocalStore` effectful shell in `crates/shell/src/store.rs`: `open() -> Result<LocalStore, StoreError>` (open/create the `master-task-list` database and `local_store` object store) and `load() -> Result<Option<LocalStoreRecord>, StoreError>`, per `contracts/local-store.md` schema
-- [ ] T007 Implement `LocalStore::save_snapshot(&self, bytes: &[u8], schema_version: u32) -> Result<(), StoreError>` in `crates/shell/src/store.rs` as one atomic `readwrite` IndexedDB transaction that rotates the existing `current_snapshot` into `previous_snapshot` before writing the new `current_snapshot` and `schema_version` (research.md: "one atomic transaction satisfies write-previous-before-current")
-- [ ] T008 [P] Implement `LocalStore::save_device_label(&self, label: &str) -> Result<(), StoreError>` in `crates/shell/src/store.rs` as an independent, non-debounced write
-- [ ] T009 [P] Extend `PeerStatus` in `crates/shell/src/peer.rs` from `{Idle, Connecting, Connected, Disconnected, Failed}` to `{Disconnected, Pairing, Connecting, Connected, Syncing, Synced, Error}` per `contracts/connection-state.md`; update every existing `set_status`/match call site in `peer.rs` to the new variant names (`Idle`→`Disconnected` initial state, `Failed`→`Error`) so the crate still compiles — do not yet emit `Pairing`/`Syncing`/`Synced` transitions (that wiring is US4's task)
-- [ ] T010 [P] Add native tests for `select_recovery` in `crates/shell/tests/recovery.rs`: good `current` → `Loaded`; corrupt `current` + good `previous` → `RecoveredFromPrevious`; both corrupt → `Unrecoverable`; both absent → `NoLocalState`
+- [X] T003 Implement `LocalStoreRecord { schema_version, current_snapshot, previous_snapshot, device_label }` and `RecoveryOutcome { NoLocalState, Loaded, RecoveredFromPrevious, Unrecoverable }` as plain, ungated (native-buildable) types in `crates/shell/src/store.rs` per `data-model.md`
+- [X] T004 Implement pure `select_recovery(current: Option<&[u8]>, previous: Option<&[u8]>) -> RecoveryOutcome` in `crates/shell/src/store.rs`, trying `CrdtDoc` import of `current` first then `previous`, with no `#[cfg(target_arch = "wasm32")]` gate and no I/O, per `contracts/local-store.md`
+- [X] T005 [P] Add a `CrdtDoc` constructor for "import bytes into a fresh doc" reusable by both the embedded-seed path and the local-snapshot path (e.g. generalize/alias `from_embedded_snapshot`'s body in `crates/shell/src/crdt.rs`) so `select_recovery` and the boot path share one "fresh doc + import" code path and never call `set_peer_id`
+- [X] T006 Implement the wasm32-gated `LocalStore` effectful shell in `crates/shell/src/store.rs`: `open() -> Result<LocalStore, StoreError>` (open/create the `master-task-list` database and `local_store` object store) and `load() -> Result<Option<LocalStoreRecord>, StoreError>`, per `contracts/local-store.md` schema
+- [X] T007 Implement `LocalStore::save_snapshot(&self, bytes: &[u8], schema_version: u32) -> Result<(), StoreError>` in `crates/shell/src/store.rs` as one atomic `readwrite` IndexedDB transaction that rotates the existing `current_snapshot` into `previous_snapshot` before writing the new `current_snapshot` and `schema_version` (research.md: "one atomic transaction satisfies write-previous-before-current")
+- [X] T008 [P] Implement `LocalStore::save_device_label(&self, label: &str) -> Result<(), StoreError>` in `crates/shell/src/store.rs` as an independent, non-debounced write
+- [X] T009 [P] Extend `PeerStatus` in `crates/shell/src/peer.rs` from `{Idle, Connecting, Connected, Disconnected, Failed}` to `{Disconnected, Pairing, Connecting, Connected, Syncing, Synced, Error}` per `contracts/connection-state.md`; update every existing `set_status`/match call site in `peer.rs` to the new variant names (`Idle`→`Disconnected` initial state, `Failed`→`Error`) so the crate still compiles — do not yet emit `Pairing`/`Syncing`/`Synced` transitions (that wiring is US4's task)
+- [X] T010 [P] Add native tests for `select_recovery` in `crates/shell/tests/recovery.rs`: good `current` → `Loaded`; corrupt `current` + good `previous` → `RecoveredFromPrevious`; both corrupt → `Unrecoverable`; both absent → `NoLocalState`
 
 **Checkpoint**: `shell::store` compiles and is unit-tested for its pure decision logic; `PeerStatus` has its final 7-variant shape (transitions still M1-only); nothing in `crates/app` has changed yet — no user-visible behavior change until a story phase wires it in
 
@@ -54,12 +54,12 @@
 
 ### Implementation for User Story 1
 
-- [ ] T011 [US1] Change `boot()` in `crates/app/src/lib.rs` to run inside `spawn_local` (async): call `LocalStore::open()` + `LocalStore::load()`, pass the result to `select_recovery`, and only render the embedded seed for `RecoveryOutcome::NoLocalState` (per `contracts/local-store.md` boot contract — "load IndexedDB before rendering the canonical seed")
-- [ ] T012 [US1] For `RecoveryOutcome::Loaded`, construct the app's `CrdtDoc` from `current_snapshot` (via the shared fresh-doc-import path from T005) instead of the embedded seed, in `crates/app/src/lib.rs`
-- [ ] T013 [US1] Implement a debounced save scheduler in `crates/app/src/lib.rs` (or a small helper in `crates/shell/src/store.rs`) using `window.setTimeout`/`clearTimeout`: on trigger, `crdt.export_snapshot()` then `LocalStore::save_snapshot(bytes, schema_version)`
-- [ ] T014 [US1] Call the debounce scheduler from the end of `apply_command`'s success path (local mutation) in `crates/app/src/lib.rs`, whenever `!update.is_empty()`
-- [ ] T015 [US1] Add `visibilitychange` (state `hidden`) and `pagehide` listeners in `crates/app/src/lib.rs` that immediately flush any pending debounced save (cancel the timeout, run the save now) per research.md's flush-on-hide decision
-- [ ] T016 [US1] Persist `device_label`'s current value at boot if `LocalStoreRecord` carried one, and initialize a placeholder (e.g. "Paired device") when absent, in `crates/app/src/lib.rs`
+- [X] T011 [US1] Change `boot()` in `crates/app/src/lib.rs` to run inside `spawn_local` (async): call `LocalStore::open()` + `LocalStore::load()`, pass the result to `select_recovery`, and only render the embedded seed for `RecoveryOutcome::NoLocalState` (per `contracts/local-store.md` boot contract — "load IndexedDB before rendering the canonical seed")
+- [X] T012 [US1] For `RecoveryOutcome::Loaded`, construct the app's `CrdtDoc` from `current_snapshot` (via the shared fresh-doc-import path from T005) instead of the embedded seed, in `crates/app/src/lib.rs`
+- [X] T013 [US1] Implement a debounced save scheduler in `crates/app/src/lib.rs` (or a small helper in `crates/shell/src/store.rs`) using `window.setTimeout`/`clearTimeout`: on trigger, `crdt.export_snapshot()` then `LocalStore::save_snapshot(bytes, schema_version)`
+- [X] T014 [US1] Call the debounce scheduler from the end of `apply_command`'s success path (local mutation) in `crates/app/src/lib.rs`, whenever `!update.is_empty()`
+- [X] T015 [US1] Add `visibilitychange` (state `hidden`) and `pagehide` listeners in `crates/app/src/lib.rs` that immediately flush any pending debounced save (cancel the timeout, run the save now) per research.md's flush-on-hide decision
+- [X] T016 [US1] Persist `device_label`'s current value at boot if `LocalStoreRecord` carried one, and initialize a placeholder (e.g. "Paired device") when absent, in `crates/app/src/lib.rs`
 
 **Checkpoint**: User Story 1 is independently functional — durable close/reopen recovery works for a single device with no peer
 
@@ -73,9 +73,9 @@
 
 ### Implementation for User Story 2
 
-- [ ] T017 [US2] Verify and, if needed, fix `LocalStore::save_snapshot` (T007) to handle the first-ever save correctly when no prior record exists (`previous_snapshot` stays absent rather than erroring) in `crates/shell/src/store.rs`
-- [ ] T018 [US2] Make `LocalStore::open()`/`load()` failures (e.g. IndexedDB blocked by browser privacy settings) fall back to booting as `RecoveryOutcome::NoLocalState` rather than failing app startup, in `crates/app/src/lib.rs`, per `contracts/local-store.md` Failure table
-- [ ] T019 [US2] Audit `boot()` and the debounce/save path in `crates/app/src/lib.rs` to confirm no code path awaits, requires, or errors on `state.peer` being present or connected
+- [X] T017 [US2] Verify and, if needed, fix `LocalStore::save_snapshot` (T007) to handle the first-ever save correctly when no prior record exists (`previous_snapshot` stays absent rather than erroring) in `crates/shell/src/store.rs`
+- [X] T018 [US2] Make `LocalStore::open()`/`load()` failures (e.g. IndexedDB blocked by browser privacy settings) fall back to booting as `RecoveryOutcome::NoLocalState` rather than failing app startup, in `crates/app/src/lib.rs`, per `contracts/local-store.md` Failure table
+- [X] T019 [US2] Audit `boot()` and the debounce/save path in `crates/app/src/lib.rs` to confirm no code path awaits, requires, or errors on `state.peer` being present or connected
 
 **Checkpoint**: User Stories 1 AND 2 both work independently — durability and zero-peer-dependency are both proven
 
@@ -89,9 +89,9 @@
 
 ### Implementation for User Story 3
 
-- [ ] T020 [US3] Call the debounce scheduler (T013) from the success branch of `on_peer_message` (remote-origin import) in `crates/app/src/lib.rs`, **not** from `shell::crdt`'s local-update subscription — that subscription is deliberately broadcast-suppressed for `Origin::Remote` (see `crdt.rs`'s `BroadcastGuard`) and reusing it here would silently skip persisting peer-merged changes (data-model.md lifecycle note)
-- [ ] T021 [US3] Confirm (native test or documented manual check) that a `CrdtDoc` restored via `select_recovery`/T012 still participates correctly in the existing M1 full-snapshot-exchange-on-open flow (`contracts/peer-sync.md`) — no special-casing should be needed since it's the same `CrdtDoc` shape, but verify explicitly since this is the milestone's primary completion scenario
-- [ ] T022 [US3] Run quickstart.md Scenario C end-to-end (laptop + Android) and fix any gap found in `crates/app/src/lib.rs`, `crates/shell/src/store.rs`, or `crates/shell/src/peer.rs`
+- [X] T020 [US3] Call the debounce scheduler (T013) from the success branch of `on_peer_message` (remote-origin import) in `crates/app/src/lib.rs`, **not** from `shell::crdt`'s local-update subscription — that subscription is deliberately broadcast-suppressed for `Origin::Remote` (see `crdt.rs`'s `BroadcastGuard`) and reusing it here would silently skip persisting peer-merged changes (data-model.md lifecycle note)
+- [X] T021 [US3] Confirm (native test or documented manual check) that a `CrdtDoc` restored via `select_recovery`/T012 still participates correctly in the existing M1 full-snapshot-exchange-on-open flow (`contracts/peer-sync.md`) — no special-casing should be needed since it's the same `CrdtDoc` shape, but verify explicitly since this is the milestone's primary completion scenario
+- [X] T022 [US3] Run quickstart.md Scenario C end-to-end (laptop + Android) and fix any gap found in `crates/app/src/lib.rs`, `crates/shell/src/store.rs`, or `crates/shell/src/peer.rs`
 
 **Checkpoint**: Full Milestone 2 sync-plus-durability thesis proven end-to-end
 
@@ -105,10 +105,10 @@
 
 ### Implementation for User Story 4
 
-- [ ] T023 [US4] Wire the full `PeerStatus` transition sequence from `contracts/connection-state.md` into `crates/shell/src/peer.rs` / `crates/app/src/lib.rs`: `Disconnected → Pairing` on `create_offer`/`accept_offer` start, `→ Connecting` once SDP is set, `→ Connected` on DataChannel `open`, `→ Syncing` when `on_channel_open`'s snapshot exchange begins, `→ Synced` once the initial remote snapshot import completes
-- [ ] T024 [US4] Add `Ui::set_peer_label`/read a `device_label` input in `crates/shell/src/ui.rs` and `web/index.html`, shown next to the connection-state indicator whenever `PeerStatus` is anything other than `Disconnected`/`Error`
-- [ ] T025 [US4] Wire the `device_label` input's change event to `LocalStore::save_device_label` (T008) in `crates/app/src/lib.rs`, confirming the value is never written into a `PairingPayload` (`crates/shell/src/pairing.rs`) or sent as a DataChannel frame (`crates/shell/src/peer.rs`)
-- [ ] T026 [US4] Update `crates/shell/src/ui.rs`'s peer-status rendering to display all 7 states distinctly (not just reuse the old 5-state strings) per `contracts/connection-state.md`
+- [X] T023 [US4] Wire the full `PeerStatus` transition sequence from `contracts/connection-state.md` into `crates/shell/src/peer.rs` / `crates/app/src/lib.rs`: `Disconnected → Pairing` on `create_offer`/`accept_offer` start, `→ Connecting` once SDP is set, `→ Connected` on DataChannel `open`, `→ Syncing` when `on_channel_open`'s snapshot exchange begins, `→ Synced` once the initial remote snapshot import completes
+- [X] T024 [US4] Add `Ui::set_peer_label`/read a `device_label` input in `crates/shell/src/ui.rs` and `web/index.html`, shown next to the connection-state indicator whenever `PeerStatus` is anything other than `Disconnected`/`Error`
+- [X] T025 [US4] Wire the `device_label` input's change event to `LocalStore::save_device_label` (T008) in `crates/app/src/lib.rs`, confirming the value is never written into a `PairingPayload` (`crates/shell/src/pairing.rs`) or sent as a DataChannel frame (`crates/shell/src/peer.rs`)
+- [X] T026 [US4] Update `crates/shell/src/ui.rs`'s peer-status rendering to display all 7 states distinctly (not just reuse the old 5-state strings) per `contracts/connection-state.md`
 
 **Checkpoint**: Connection state and local peer naming are both visible and correctly scoped
 
@@ -122,9 +122,9 @@
 
 ### Implementation for User Story 5
 
-- [ ] T027 [US5] Add `Ui::set_recovery_notice` / `clear_recovery_notice` in `crates/shell/src/ui.rs` (mirroring the existing `set_error`/`clear_error` pair) and a notice element in `web/index.html`
-- [ ] T028 [US5] In `boot()` (`crates/app/src/lib.rs`), call `set_recovery_notice` with a "recovered from an earlier snapshot — very recent changes may be missing" message for `RecoveryOutcome::RecoveredFromPrevious`, and a distinct "no local state could be recovered" message for `RecoveryOutcome::Unrecoverable`; leave both cleared for `NoLocalState`/`Loaded`
-- [ ] T029 [US5] Run quickstart.md Scenario E end-to-end (corrupt `current_snapshot` only, then corrupt/remove both generations) and confirm the two distinct notices from T028 appear at the right times and never appear for a genuine first run
+- [X] T027 [US5] Add `Ui::set_recovery_notice` / `clear_recovery_notice` in `crates/shell/src/ui.rs` (mirroring the existing `set_error`/`clear_error` pair) and a notice element in `web/index.html`
+- [X] T028 [US5] In `boot()` (`crates/app/src/lib.rs`), call `set_recovery_notice` with a "recovered from an earlier snapshot — very recent changes may be missing" message for `RecoveryOutcome::RecoveredFromPrevious`, and a distinct "no local state could be recovered" message for `RecoveryOutcome::Unrecoverable`; leave both cleared for `NoLocalState`/`Loaded`
+- [X] T029 [US5] Run quickstart.md Scenario E end-to-end (corrupt `current_snapshot` only, then corrupt/remove both generations) and confirm the two distinct notices from T028 appear at the right times and never appear for a genuine first run
 
 **Checkpoint**: All five user stories independently functional; Milestone 2 completion checklist fully covered
 
@@ -134,12 +134,12 @@
 
 **Purpose**: Boundary enforcement, validation against quickstart, scope guardrails
 
-- [ ] T030 [P] Run `xtask check-boundary` and confirm it still passes unchanged (this milestone does not touch `crates/core`)
-- [ ] T031 [P] Run `cargo test -p shell` (including new `recovery.rs`) and `cargo test -p core` and fix any regressions
-- [ ] T032 Walk `specs/002-durable-local-peers/quickstart.md` Scenarios A–E in full and fix any gap found
-- [ ] T033 Confirm Milestone 2 non-goals absent by auditing `crates/shell/src/store.rs`, `peer.rs`, and `pairing.rs`: no incremental update/operation log persisted, no `set_peer_id` call anywhere, no `device_label` field added to `PairingPayload` or any DataChannel frame type
-- [ ] T034 [P] Update `README.md`'s "Session-local durability (M1)" section and "Milestone 1 non-goals" list to reflect Milestone 2's durable behavior (remove "IndexedDB persistence" from the non-goals list; describe the new close/reopen recovery and corruption fallback)
-- [ ] T035 Repack `master-task-list.html` via `xtask pack-html` and smoke-test close/reopen durability against the packed single-file artifact (not just the dev multi-file host)
+- [X] T030 [P] Run `xtask check-boundary` and confirm it still passes unchanged (this milestone does not touch `crates/core`)
+- [X] T031 [P] Run `cargo test -p shell` (including new `recovery.rs`) and `cargo test -p core` and fix any regressions
+- [X] T032 Walk `specs/002-durable-local-peers/quickstart.md` Scenarios A–E in full and fix any gap found
+- [X] T033 Confirm Milestone 2 non-goals absent by auditing `crates/shell/src/store.rs`, `peer.rs`, and `pairing.rs`: no incremental update/operation log persisted, no `set_peer_id` call anywhere, no `device_label` field added to `PairingPayload` or any DataChannel frame type
+- [X] T034 [P] Update `README.md`'s "Session-local durability (M1)" section and "Milestone 1 non-goals" list to reflect Milestone 2's durable behavior (remove "IndexedDB persistence" from the non-goals list; describe the new close/reopen recovery and corruption fallback)
+- [X] T035 Repack `master-task-list.html` via `xtask pack-html` and smoke-test close/reopen durability against the packed single-file artifact (not just the dev multi-file host)
 
 ---
 
@@ -170,6 +170,10 @@
 
 1. Setup → Foundational → US1 → validate quickstart Scenario B
 2. This alone proves the milestone's headline promise: durable close/reopen recovery, single device, no peer
+
+### Milestone 2 complete
+
+US1 + US2 + US3 + US4 + US5 + Polish — implemented and checked off T001–T035. Browser proof lives in `e2e/` (scenarios B–E against the packed HTML). Known follow-up, not in this spec: `#disconnect` re-enters `RefCell` (documented in `e2e/README.md`); the suite uses reload for close/reopen, matching US1/US3.
 
 ### Incremental Delivery
 

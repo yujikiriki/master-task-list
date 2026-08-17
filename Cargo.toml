@@ -68,7 +68,18 @@ web-sys = { version = "0.3", features = [
     "RtcIceGatheringState",
     "RtcSignalingState",
     "MessageEvent",
-    "DataTransfer",
+    "Range",
+    "Selection",
+    "IdbFactory",
+    "IdbOpenDbRequest",
+    "IdbDatabase",
+    "IdbObjectStore",
+    "IdbTransaction",
+    "IdbTransactionMode",
+    "IdbRequest",
+    "IdbVersionChangeEvent",
+    "DomStringList",
+    "VisibilityState",
 ] }
 
 [profile.release]

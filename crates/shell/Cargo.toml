@@ -3,7 +3,7 @@ name = "shell"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Imperative shell: CRDT, peer, pairing, UI"
+description = "Imperative shell: CRDT, peer, pairing, UI, LocalStore"
 
 [dependencies]
 core = { workspace = true }

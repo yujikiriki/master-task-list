@@ -4,7 +4,9 @@
 
 **Created**: 2026-08-14
 
-**Status**: Draft
+**Status**: Complete
+
+**Closed**: 2026-08-16
 
 **Input**: Milestone 2 / Release 0.2 functional definition — "The task list becomes safe to use every day."
 

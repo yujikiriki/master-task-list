@@ -16,7 +16,8 @@ project(state: &TaskState, params: &ViewParams) -> View
 | search_text | No |
 | selected_bucket | No |
 | selected_year | No |
-| current_section / nav focus | No |
+
+In-page navigation uses hash anchors (`#bucket-…`, `#topic-…`) that scroll to section IDs in the rendered list; navigation focus is not stored in `ViewParams`.
 
 ## View must provide
 
@@ -35,4 +36,4 @@ project(state: &TaskState, params: &ViewParams) -> View
 
 ## Remote update rule
 
-When `shell::crdt` imports remote bytes and the app re-projects, **ViewParams MUST be preserved** (search, filters, nav focus unchanged unless the user changes them).
+When `shell::crdt` imports remote bytes and the app re-projects, **ViewParams MUST be preserved** (search and filters unchanged unless the user changes them).

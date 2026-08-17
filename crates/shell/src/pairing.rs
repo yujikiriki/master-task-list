@@ -45,19 +45,6 @@ pub fn decode_payload(raw: &str) -> Result<PairingPayload, PairingError> {
     if trimmed.is_empty() {
         return Err(PairingError::Empty);
     }
-    // Accept raw SDP as offer/answer for resilience, but prefer JSON payload.
-    if trimmed.starts_with("v=") {
-        let role = if trimmed.contains("a=setup:active") {
-            PairingRole::Answer
-        } else {
-            PairingRole::Offer
-        };
-        return Ok(PairingPayload {
-            role,
-            sdp: trimmed.to_owned(),
-            ice_candidates: Vec::new(),
-        });
-    }
     let payload: PairingPayload =
         serde_json::from_str(trimmed).map_err(|e| PairingError::InvalidJson(e.to_string()))?;
     if payload.sdp.trim().is_empty() {
@@ -79,5 +66,31 @@ pub fn answer_payload(sdp: String, ice_candidates: Vec<String>) -> PairingPayloa
         role: PairingRole::Answer,
         sdp,
         ice_candidates,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_offer_round_trip() {
+        let payload = offer_payload("v=0\r\n".into(), vec!["c1".into()]);
+        let raw = encode_payload(&payload);
+        let decoded = decode_payload(&raw).unwrap();
+        assert_eq!(decoded.role, PairingRole::Offer);
+        assert_eq!(decoded.sdp, "v=0\r\n");
+        assert_eq!(decoded.ice_candidates, vec!["c1"]);
+    }
+
+    #[test]
+    fn empty_payload_is_error() {
+        assert_eq!(decode_payload("   "), Err(PairingError::Empty));
+    }
+
+    #[test]
+    fn missing_sdp_is_error() {
+        let raw = r#"{"role":"offer","sdp":"","ice_candidates":[]}"#;
+        assert_eq!(decode_payload(raw), Err(PairingError::MissingSdp));
     }
 }

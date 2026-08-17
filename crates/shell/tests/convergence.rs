@@ -24,7 +24,7 @@ fn base_doc() -> CrdtDoc {
         TaskId::new("seed"),
     )
     .unwrap();
-    doc.apply(&ops);
+    doc.apply(&ops).unwrap();
     doc
 }
 
@@ -53,7 +53,7 @@ fn concurrent_edits_converge_via_updates() {
         TaskId::new("unused"),
     )
     .unwrap();
-    let update_a = a.apply(&ops_a);
+    let update_a = a.apply(&ops_a).unwrap();
 
     let ops_b = decide(
         &b.read_state(),
@@ -65,15 +65,15 @@ fn concurrent_edits_converge_via_updates() {
         TaskId::new("unused"),
     )
     .unwrap();
-    let update_b = b.apply(&ops_b);
+    let update_b = b.apply(&ops_b).unwrap();
 
     a.import(&update_b, Origin::Remote).unwrap();
     b.import(&update_a, Origin::Remote).unwrap();
 
     let sa = a.read_state();
     let sb = b.read_state();
-    assert_eq!(sa.tasks.get(&id).unwrap().completed, true);
-    assert_eq!(sb.tasks.get(&id).unwrap().completed, true);
+    assert!(sa.tasks.get(&id).unwrap().completed);
+    assert!(sb.tasks.get(&id).unwrap().completed);
     // Scalar text LWW — both sides agree after merge.
     assert_eq!(
         sa.tasks.get(&id).unwrap().text.as_str(),
@@ -96,7 +96,7 @@ fn remote_import_does_not_emit_local_update_bytes_for_rebroadcast_path() {
         TaskId::new("unused"),
     )
     .unwrap();
-    let local = a.apply(&ops);
+    let local = a.apply(&ops).unwrap();
     assert!(!local.is_empty());
 
     // Import on B is remote — apply path not used; no local update produced by import.
@@ -127,7 +127,7 @@ fn move_and_insert_converge() {
         TaskId::new("t2"),
     )
     .unwrap();
-    let u1 = a.apply(&ops);
+    let u1 = a.apply(&ops).unwrap();
     b.import(&u1, Origin::Remote).unwrap();
 
     let first = a.read_state().order[0].clone();
@@ -141,7 +141,7 @@ fn move_and_insert_converge() {
         TaskId::new("unused"),
     )
     .unwrap();
-    let u2 = a.apply(&ops);
+    let u2 = a.apply(&ops).unwrap();
     b.import(&u2, Origin::Remote).unwrap();
 
     assert_eq!(a.read_state().order, b.read_state().order);
@@ -170,7 +170,7 @@ fn set_completed_preserves_classification_in_crdt() {
             ..
         }
     )));
-    a.apply(&ops);
+    a.apply(&ops).unwrap();
     let state = a.read_state();
     let after = state.tasks.get(&id).unwrap();
     assert!(after.completed);

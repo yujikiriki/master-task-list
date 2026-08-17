@@ -123,6 +123,17 @@ button:hover { border-color: var(--ink); color: var(--ink); }
   letter-spacing: 0.04em;
 }
 
+.peer-label {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+}
+.peer-label input {
+  width: 10em;
+  font: var(--fs-5) var(--sans);
+  padding: 2px 6px;
+}
+
 /* Two-column app layout */
 .category-layout {
   max-width: 1240px;
@@ -290,6 +301,13 @@ summary:hover { color: var(--ink); }
 .error {
   border: 1px solid var(--danger);
   color: var(--danger);
+  padding: 10px 12px;
+  margin: 0 0 18px;
+  background: var(--paper);
+}
+.notice {
+  border: 1px solid var(--accent);
+  color: var(--ink);
   padding: 10px 12px;
   margin: 0 0 18px;
   background: var(--paper);
