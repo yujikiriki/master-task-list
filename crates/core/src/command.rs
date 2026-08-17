@@ -1,6 +1,6 @@
 //! Commands, Ops, and Rejected (contracts/commands.md).
 
-use crate::model::{Bucket, Metadata, Task, TaskId, TaskText, Timestamp, TopicId, Year};
+use crate::model::{Bucket, Metadata, Task, TaskId, TaskText, Timestamp, TopicId, TopicName, Year};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -27,6 +27,14 @@ pub enum Command {
         bucket: Bucket,
         year: Option<Year>,
         topic: Option<TopicId>,
+    },
+    CreateTopic {
+        id: TopicId,
+        name: TopicName,
+    },
+    RenameTopic {
+        id: TopicId,
+        name: TopicName,
     },
 }
 
@@ -57,6 +65,8 @@ pub enum Op {
     InsertTask { at: usize, task: Task },
     SetField { id: TaskId, field: Field, value: Value },
     Move { id: TaskId, to_index: usize },
+    SetTopic { id: TopicId, name: TopicName },
+    RemoveTopic { id: TopicId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +74,9 @@ pub enum Rejected {
     UnknownTaskId(TaskId),
     IndexOutOfRange { to_index: usize, len: usize },
     UnknownTopic(TopicId),
+    EmptyTopicName,
+    DuplicateTopicName,
+    TopicIdNameMismatch,
 }
 
 impl std::fmt::Display for Rejected {
@@ -74,6 +87,11 @@ impl std::fmt::Display for Rejected {
                 write!(f, "move index {to_index} out of range for len {len}")
             }
             Rejected::UnknownTopic(topic) => write!(f, "unknown topic: {}", topic.as_str()),
+            Rejected::EmptyTopicName => f.write_str("topic name must be non-empty after trim"),
+            Rejected::DuplicateTopicName => f.write_str("topic name already exists"),
+            Rejected::TopicIdNameMismatch => {
+                f.write_str("create topic id must equal the trimmed name")
+            }
         }
     }
 }

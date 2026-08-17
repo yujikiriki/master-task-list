@@ -32,6 +32,7 @@
 ## Notes
 
 - All items pass on first validation pass.
+- **Closed** 2026-08-17 — all tasks (T001–T038) complete; Release 0.3 validated.
 - "Last-write-wins" in Edge Cases and Assumptions uses the merge vocabulary already established in Milestone 1 (`specs/001-replicated-task-list/spec.md`) and Milestone 2 (`specs/002-durable-local-peers/spec.md`), not a new implementation-detail leak.
 - QR is specified as a convenience around the existing pairing-code exchange (display and scan, with copy/paste always available). Transport, encoding libraries, and signaling are intentionally absent from the spec.
 - Topic delete, bucket create/rename, generic tags, and empty year catalogs are explicitly out of scope (FR-016, FR-017, Assumptions).

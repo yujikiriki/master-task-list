@@ -5,12 +5,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use core::{decide, project, Command, ViewParams};
+use core::{decide, project, Command, TopicId, ViewParams};
 use shell::crdt::{CrdtDoc, Origin};
 use shell::peer::{PeerSession, PeerStatus};
 use shell::{parse_frame, FRAME_SNAPSHOT, FRAME_UPDATE};
 use shell::store::{
-    select_recovery, LocalStore, RecoveryOutcome, DEFAULT_DEVICE_LABEL, SAVE_DEBOUNCE_MS,
+    select_recovery, LocalStore, RecoveryOutcome, StorageStatus, StoreError, DEFAULT_DEVICE_LABEL,
 };
 use shell::ui::{bind_delegated, Ui, UiEvent};
 use shell::{mint_task_id, now_millis};
@@ -18,7 +18,6 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::VisibilityState;
 
 const SEED_SNAPSHOT: &[u8] = include_bytes!("../seed/portfolio.loro");
 
@@ -28,9 +27,8 @@ struct AppState {
     params: ViewParams,
     peer: Option<PeerSession>,
     store: Option<LocalStore>,
-    save_timer: Option<i32>,
-    save_closure: Option<Closure<dyn FnMut()>>,
     device_label: String,
+    needs_seed_persist: bool,
 }
 
 #[wasm_bindgen(start)]
@@ -44,12 +42,18 @@ pub fn start() {
 }
 
 async fn boot() -> Result<(), JsValue> {
-    let (store, record) = match LocalStore::open().await {
-        Ok(store) => {
-            let record = store.load().await.ok().flatten();
-            (Some(store), record)
+    let store = match LocalStore::open().await {
+        Ok(store) => Some(store),
+        Err(err) => {
+            web_sys::console::warn_1(&JsValue::from_str(&format!("LocalStore::open: {err}")));
+            None
         }
-        Err(_) => (None, None),
+    };
+
+    let record = if let Some(store) = store.as_ref() {
+        store.load().await.map_err(|e| JsValue::from_str(&e.to_string()))?
+    } else {
+        None
     };
 
     let current = record.as_ref().and_then(|r| {
@@ -59,8 +63,15 @@ async fn boot() -> Result<(), JsValue> {
             Some(r.current_snapshot.as_slice())
         }
     });
-    let previous = record.as_ref().and_then(|r| r.previous_snapshot.as_deref());
+    let previous = record
+        .as_ref()
+        .and_then(|r| r.previous_snapshot.as_deref());
     let outcome = select_recovery(current, previous);
+
+    let needs_seed_persist = matches!(
+        outcome,
+        RecoveryOutcome::NoLocalState | RecoveryOutcome::Unrecoverable
+    );
 
     let crdt = match outcome {
         RecoveryOutcome::Loaded => CrdtDoc::from_snapshot(
@@ -93,22 +104,19 @@ async fn boot() -> Result<(), JsValue> {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_DEVICE_LABEL.to_owned());
 
-    if let Some(store) = store.as_ref() {
-        if !had_label {
-            let store = store.clone();
-            let label = device_label.clone();
-            spawn_local(async move {
-                let _ = store.save_device_label(&label).await;
-            });
-        }
-    }
-
     let app = Rc::new(RefCell::new(None::<AppState>));
     let app_ui = app.clone();
 
     let mut ui = Ui::mount()?;
     ui.set_peer_label(&device_label);
     ui.set_peer_status(PeerStatus::Disconnected.as_label());
+    if let Some(store) = store.as_ref() {
+        set_storage_ui(&mut ui, store, StorageStatus::Saved);
+    } else {
+        ui.set_storage_status(StorageStatus::Unavailable(
+            "local storage is unavailable in this browser profile".into(),
+        ));
+    }
     match outcome {
         RecoveryOutcome::RecoveredFromPrevious => {
             ui.set_recovery_notice(
@@ -131,13 +139,27 @@ async fn boot() -> Result<(), JsValue> {
             params: ViewParams::default(),
             peer: None,
             store,
-            save_timer: None,
-            save_closure: None,
             device_label,
+            needs_seed_persist,
         });
     }
 
     rerender(&app);
+
+    if app.borrow().as_ref().is_some_and(|s| s.needs_seed_persist) {
+        write_through_persist(&app);
+        if let Some(state) = app.borrow_mut().as_mut() {
+            state.needs_seed_persist = false;
+        }
+    }
+
+    if let Some(state) = app.borrow().as_ref() {
+        if !had_label {
+            if let Some(store) = state.store.as_ref() {
+                persist_device_label(store, &state.device_label);
+            }
+        }
+    }
 
     let app_ev = app.clone();
     let window = web_sys::window().ok_or("no window")?;
@@ -145,8 +167,7 @@ async fn boot() -> Result<(), JsValue> {
     bind_delegated(&document, move |ev| {
         handle_event(&app_ev, ev);
     });
-    wire_flush_on_hide(&app, &window, &document)?;
-
+    wire_beforeunload(&app, &window)?;
     Ok(())
 }
 
@@ -241,15 +262,47 @@ fn handle_event(app: &Rc<RefCell<Option<AppState>>>, ev: UiEvent) {
                 (state.store.clone(), label)
             };
             if let Some(store) = store {
-                spawn_local(async move {
-                    let _ = store.save_device_label(&label).await;
-                });
+                persist_device_label(&store, &label);
             }
+        }
+        UiEvent::ScanNote(msg) => {
+            if let Some(state) = app.borrow_mut().as_mut() {
+                state.ui.set_scan_note(Some(msg));
+            }
+            rerender(app);
+        }
+        UiEvent::ScannedOffer(payload) => {
+            if let Some(state) = app.borrow_mut().as_mut() {
+                state.ui.set_offer_input(&payload);
+                state.ui.set_scan_note(None);
+            }
+            let app2 = app.clone();
+            spawn_local(async move {
+                if let Err(e) = accept_offer(&app2).await {
+                    set_error(&app2, e);
+                }
+            });
+        }
+        UiEvent::ScannedAnswer(payload) => {
+            if let Some(state) = app.borrow_mut().as_mut() {
+                state.ui.set_answer_input(&payload);
+                state.ui.set_scan_note(None);
+            }
+            let app2 = app.clone();
+            spawn_local(async move {
+                if let Err(e) = accept_answer(&app2).await {
+                    set_error(&app2, e);
+                }
+            });
         }
     }
 }
 
 fn apply_command(app: &Rc<RefCell<Option<AppState>>>, cmd: Command) {
+    let rename_remap = match &cmd {
+        Command::RenameTopic { id, name } => Some((id.clone(), TopicId::from_name(name))),
+        _ => None,
+    };
     let mut slot = app.borrow_mut();
     let Some(state) = slot.as_mut() else {
         return;
@@ -270,6 +323,11 @@ fn apply_command(app: &Rc<RefCell<Option<AppState>>>, cmd: Command) {
                         }
                     }
                 }
+                if let Some((old, new)) = rename_remap {
+                    if state.params.selected_topic.as_ref() == Some(&old) {
+                        state.params.selected_topic = Some(new);
+                    }
+                }
             }
             Err(e) => {
                 state.ui.set_error(e.to_string());
@@ -282,7 +340,7 @@ fn apply_command(app: &Rc<RefCell<Option<AppState>>>, cmd: Command) {
     drop(slot);
     rerender(app);
     if mutated {
-        schedule_save(app);
+        write_through_persist(app);
     }
 }
 
@@ -293,20 +351,8 @@ fn rerender(app: &Rc<RefCell<Option<AppState>>>) {
     };
     let task_state = state.crdt.read_state();
     let view = project(&task_state, &state.params);
-    let topics: Vec<(core::TopicId, String)> = task_state
-        .topics
-        .iter()
-        .map(|(id, name)| (id.clone(), name.as_str().to_owned()))
-        .collect();
-    let mut years: Vec<String> = task_state
-        .tasks
-        .values()
-        .filter_map(|t| t.year.as_ref().map(|y| y.as_str().to_owned()))
-        .collect();
-    years.sort();
-    years.dedup();
     let params = state.params.clone();
-    state.ui.render(&view, &params, &topics, &years);
+    state.ui.render(&view, &params);
 }
 
 fn apply_peer_status(ui: &mut Ui, status: PeerStatus) {
@@ -401,7 +447,7 @@ fn on_peer_message(app: &Rc<RefCell<Option<AppState>>>, bytes: Vec<u8>) {
             }
             // ViewParams intentionally preserved on remote import.
             rerender(app);
-            schedule_save(app);
+            write_through_persist(app);
         }
         Err(e) => set_error(app, e.to_string()),
     }
@@ -473,47 +519,51 @@ async fn accept_answer(app: &Rc<RefCell<Option<AppState>>>) -> Result<(), String
     Ok(())
 }
 
-fn schedule_save(app: &Rc<RefCell<Option<AppState>>>) {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    if let Some(state) = app.borrow_mut().as_mut() {
-        if let Some(id) = state.save_timer.take() {
-            window.clear_timeout_with_handle(id);
-        }
-        state.save_closure.take();
-    }
-    let app2 = app.clone();
-    let closure = Closure::once(move || {
-        flush_save(&app2);
-    });
-    match window.set_timeout_with_callback_and_timeout_and_arguments_0(
-        closure.as_ref().unchecked_ref(),
-        SAVE_DEBOUNCE_MS,
-    ) {
-        Ok(id) => {
-            if let Some(state) = app.borrow_mut().as_mut() {
-                state.save_timer = Some(id);
-                state.save_closure = Some(closure);
-            }
-        }
-        Err(_) => {
-            flush_save(app);
-        }
+fn store_error_message(err: &StoreError) -> String {
+    match err {
+        StoreError::QuotaExceeded => "storage quota exceeded".into(),
+        StoreError::Unavailable(msg) => msg.clone(),
+        StoreError::OpenFailed(msg) => msg.clone(),
+        StoreError::LoadFailed(msg) => msg.clone(),
+        StoreError::SaveFailed(msg) => msg.clone(),
+        StoreError::DecodeFailed(msg) => msg.clone(),
+        StoreError::ProbeFailed(msg) => msg.clone(),
+        StoreError::Io(msg) => msg.clone(),
     }
 }
 
-fn flush_save(app: &Rc<RefCell<Option<AppState>>>) {
-    let window = web_sys::window();
+fn set_storage_ui(ui: &mut Ui, store: &LocalStore, status: StorageStatus) {
+    let _ = store;
+    ui.set_storage_status(status);
+}
+
+fn persist_device_label(store: &LocalStore, label: &str) {
+    if store.saves_synchronously() {
+        match store.persist_device_label_sync(label) {
+            Ok(()) => {}
+            Err(err) => {
+                web_sys::console::error_1(&JsValue::from_str(&format!(
+                    "save_device_label: {err}"
+                )));
+            }
+        }
+        return;
+    }
+    let store = store.clone();
+    let label = label.to_owned();
+    spawn_local(async move {
+        if let Err(err) = store.save_device_label(&label).await {
+            web_sys::console::error_1(&JsValue::from_str(&format!("save_device_label: {err}")));
+        }
+    });
+}
+
+fn write_through_persist(app: &Rc<RefCell<Option<AppState>>>) {
     let (bytes, schema, store) = {
-        let mut slot = app.borrow_mut();
-        let Some(state) = slot.as_mut() else {
+        let slot = app.borrow();
+        let Some(state) = slot.as_ref() else {
             return;
         };
-        if let (Some(w), Some(id)) = (window.as_ref(), state.save_timer.take()) {
-            w.clear_timeout_with_handle(id);
-        }
-        state.save_closure.take();
         let Some(store) = state.store.clone() else {
             return;
         };
@@ -523,31 +573,63 @@ fn flush_save(app: &Rc<RefCell<Option<AppState>>>) {
             store,
         )
     };
+
+    if store.saves_synchronously() {
+        let result = store.persist_snapshot_sync(&bytes, schema);
+        if let Some(state) = app.borrow_mut().as_mut() {
+            match result {
+                Ok(()) => set_storage_ui(&mut state.ui, &store, StorageStatus::Saved),
+                Err(err) => set_storage_ui(
+                    &mut state.ui,
+                    &store,
+                    StorageStatus::Unavailable(store_error_message(&err)),
+                ),
+            }
+        }
+        rerender(app);
+        return;
+    }
+
+    if let Some(state) = app.borrow_mut().as_mut() {
+        set_storage_ui(&mut state.ui, &store, StorageStatus::Saving);
+    }
+    rerender(app);
+
+    let app2 = app.clone();
     spawn_local(async move {
-        let _ = store.save_snapshot(&bytes, schema).await;
+        let result = store.save_snapshot(&bytes, schema).await;
+        if let Some(state) = app2.borrow_mut().as_mut() {
+            let store_ref = state.store.as_ref().unwrap_or(&store);
+            match result {
+                Ok(()) => set_storage_ui(&mut state.ui, store_ref, StorageStatus::Saved),
+                Err(err) => set_storage_ui(
+                    &mut state.ui,
+                    store_ref,
+                    StorageStatus::Unavailable(store_error_message(&err)),
+                ),
+            }
+        }
+        rerender(&app2);
     });
 }
 
-fn wire_flush_on_hide(
+fn wire_beforeunload(
     app: &Rc<RefCell<Option<AppState>>>,
     window: &web_sys::Window,
-    document: &web_sys::Document,
 ) -> Result<(), JsValue> {
-    let app_vis = app.clone();
-    let doc = document.clone();
-    let vis = Closure::wrap(Box::new(move || {
-        if doc.visibility_state() == VisibilityState::Hidden {
-            flush_save(&app_vis);
+    let app_unload = app.clone();
+    let unload = Closure::wrap(Box::new(move |event: web_sys::BeforeUnloadEvent| {
+        let pending = app_unload
+            .borrow()
+            .as_ref()
+            .and_then(|s| s.store.as_ref())
+            .is_some_and(|store| store.is_save_pending());
+        if pending {
+            event.prevent_default();
+            event.set_return_value("Changes are still saving.");
         }
-    }) as Box<dyn FnMut()>);
-    document.add_event_listener_with_callback("visibilitychange", vis.as_ref().unchecked_ref())?;
-    vis.forget();
-
-    let app_hide = app.clone();
-    let hide = Closure::wrap(Box::new(move || {
-        flush_save(&app_hide);
-    }) as Box<dyn FnMut()>);
-    window.add_event_listener_with_callback("pagehide", hide.as_ref().unchecked_ref())?;
-    hide.forget();
+    }) as Box<dyn FnMut(_)>);
+    window.set_onbeforeunload(Some(unload.as_ref().unchecked_ref()));
+    unload.forget();
     Ok(())
 }

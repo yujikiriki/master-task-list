@@ -23,9 +23,19 @@ The Technical Definition for this milestone was specific enough to leave no open
 
 **Alternatives considered**: Two separate `put()` calls with no shared transaction — rejected, reopens exactly the torn-write risk the spec's edge case calls out. A write-ahead journal / incremental op log — rejected outright by the Technical Definition ("Do not add incremental persistence logs") and by Constitution III (more moving parts than the problem needs).
 
-## Decision: Debounce interval — short, fixed, unmeasured default
+## Decision: Write-through persistence with IndexedDB serialization and `file://` fallback
+
+**Decision (supersedes debounce-only scheduling)**: Persist immediately after every successful local command and remote import. IndexedDB writes start their transaction promptly and serialize concurrent saves (latest snapshot wins). When IndexedDB probing fails — common under `file://` — fall back to pathname-scoped `localStorage` with base64 snapshot fields in one JSON `setItem` (synchronous before the event handler returns).
+
+**Rationale**: Debounce-plus-`pagehide`/`spawn_local` lost data on fast reload and masked silent `open()` failures. Write-through plus visible `#storageStatus` matches offline-first expectations for a standalone HTML file opened directly. HTTP serving remains a harness option, not a runtime requirement.
+
+**Alternatives considered**: Keep debounce-only IndexedDB — rejected after reload data loss on `file://`. Require HTTP for all use — rejected; desktop Chromium/Firefox normal profiles support durable direct-file open with fallback.
+
+## Decision: Debounce interval — short, fixed, unmeasured default (historical)
 
 **Decision**: Coalesce rapid successive local mutations into one snapshot save after a short fixed idle debounce (on the order of a few hundred milliseconds), implemented with `window.setTimeout`/`clearTimeout` the same way the rest of the shell talks to the DOM/browser APIs. In addition, force an immediate (non-debounced) flush of any pending save on `visibilitychange` (state `hidden`) and `pagehide`, so a user closing the tab shortly after an edit does not have to wait out the full debounce window.
+
+**Status**: Superseded by write-through persistence above. Retained here for traceability of the original M2 design.
 
 **Rationale**: The Technical Definition asks for "a short debounce" without a number, and no measured workload exists yet to justify a specific value (Constitution IV: performance/timing claims need evidence; absent that, pick the simplest defensible default and say so, rather than inventing false precision). A short, fixed value bounds the "changes made moments before closing" risk window called out in spec SC-001 and its edge case, while avoiding an IndexedDB write on every keystroke. `visibilitychange`/`pagehide` flushing is the standard browser pattern for "save before the user might leave," and is additive — it does not change the debounce value, it just shortens the exposure window for the common "user closes right after editing" path.
 

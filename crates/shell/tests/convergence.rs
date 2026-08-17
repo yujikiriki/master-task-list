@@ -1,7 +1,7 @@
 //! Native dual-LoroDoc convergence tests (quickstart Scenario B).
 
 use core::{
-    decide, Bucket, Command, Field, Op, TaskId, TaskText, Timestamp, TopicId, TopicName,
+    decide, Bucket, Command, Field, Op, TaskId, TaskText, Timestamp, TopicId, TopicName, Year,
 };
 use shell::crdt::{CrdtDoc, Origin};
 
@@ -177,4 +177,120 @@ fn set_completed_preserves_classification_in_crdt() {
     assert_eq!(after.bucket, before.bucket);
     assert_eq!(after.year, before.year);
     assert_eq!(after.topic, before.topic);
+}
+
+#[test]
+fn taxonomy_create_reclassify_and_rename_converge() {
+    let a = base_doc();
+    let b = CrdtDoc::from_embedded_snapshot(&a.export_snapshot()).unwrap();
+
+    let name = TopicName::try_new("Side Project").unwrap();
+    let topic_id = TopicId::from_name(&name);
+    let create_ops = decide(
+        &a.read_state(),
+        Command::CreateTopic {
+            id: topic_id.clone(),
+            name: name.clone(),
+        },
+        Timestamp::from_millis(10),
+        TaskId::new("unused"),
+    )
+    .unwrap();
+    let update_a = a.apply(&create_ops).unwrap();
+    b.import(&update_a, Origin::Remote).unwrap();
+
+    let task_id = b.read_state().order[0].clone();
+    let reclass_ops = decide(
+        &b.read_state(),
+        Command::Reclassify {
+            id: task_id.clone(),
+            bucket: Bucket::Experiments,
+            year: Some(Year::try_new("2027").unwrap()),
+            topic: Some(topic_id.clone()),
+        },
+        Timestamp::from_millis(11),
+        TaskId::new("unused"),
+    )
+    .unwrap();
+    let update_b = b.apply(&reclass_ops).unwrap();
+    a.import(&update_b, Origin::Remote).unwrap();
+
+    let sa = a.read_state();
+    let sb = b.read_state();
+    assert!(sa.topics.contains_key(&topic_id));
+    assert!(sb.topics.contains_key(&topic_id));
+    assert_eq!(
+        sa.tasks.get(&task_id).unwrap().topic.as_ref(),
+        Some(&topic_id)
+    );
+    assert_eq!(
+        sb.tasks.get(&task_id).unwrap().topic.as_ref(),
+        Some(&topic_id)
+    );
+
+    let renamed = TopicName::try_new("Main Side Project").unwrap();
+    let rename_ops = decide(
+        &a.read_state(),
+        Command::RenameTopic {
+            id: topic_id.clone(),
+            name: renamed.clone(),
+        },
+        Timestamp::from_millis(12),
+        TaskId::new("unused"),
+    )
+    .unwrap();
+    let update_rename = a.apply(&rename_ops).unwrap();
+    b.import(&update_rename, Origin::Remote).unwrap();
+
+    let new_id = TopicId::from_name(&renamed);
+    let sa = a.read_state();
+    let sb = b.read_state();
+    assert!(!sa.topics.contains_key(&topic_id));
+    assert!(sa.topics.contains_key(&new_id));
+    assert_eq!(sa.topics, sb.topics);
+    assert_eq!(
+        sa.tasks.get(&task_id).unwrap().topic.as_ref(),
+        Some(&new_id)
+    );
+    assert_eq!(
+        sb.tasks.get(&task_id).unwrap().topic.as_ref(),
+        Some(&new_id)
+    );
+}
+
+#[test]
+fn concurrent_same_name_create_collapses_to_one_topic() {
+    let a = base_doc();
+    let b = CrdtDoc::from_embedded_snapshot(&a.export_snapshot()).unwrap();
+
+    let name = TopicName::try_new("Shared").unwrap();
+    let id = TopicId::from_name(&name);
+    let ops_a = decide(
+        &a.read_state(),
+        Command::CreateTopic {
+            id: id.clone(),
+            name: name.clone(),
+        },
+        Timestamp::from_millis(20),
+        TaskId::new("unused"),
+    )
+    .unwrap();
+    let ops_b = decide(
+        &b.read_state(),
+        Command::CreateTopic {
+            id: id.clone(),
+            name: name.clone(),
+        },
+        Timestamp::from_millis(21),
+        TaskId::new("unused"),
+    )
+    .unwrap();
+    let update_a = a.apply(&ops_a).unwrap();
+    let update_b = b.apply(&ops_b).unwrap();
+    a.import(&update_b, Origin::Remote).unwrap();
+    b.import(&update_a, Origin::Remote).unwrap();
+
+    assert_eq!(a.read_state().topics, b.read_state().topics);
+    assert!(a.read_state().topics.contains_key(&id));
+    assert!(b.read_state().topics.contains_key(&id));
 }

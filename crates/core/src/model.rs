@@ -141,13 +141,18 @@ impl fmt::Display for InvalidYear {
     }
 }
 
-/// Topic identity (M1: seed topic name / id string).
+/// Topic identity (M1: seed topic name / id string; M3: id is the trimmed name).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub struct TopicId(String);
 
 impl TopicId {
     pub fn new(raw: impl Into<String>) -> Self {
         Self(raw.into())
+    }
+
+    /// Topic id is the trimmed display name (not a UUID).
+    pub fn from_name(name: &TopicName) -> Self {
+        Self(name.as_str().to_owned())
     }
 
     pub fn as_str(&self) -> &str {
@@ -159,12 +164,31 @@ impl TopicId {
 pub struct TopicName(String);
 
 impl TopicName {
+    pub fn try_new(raw: impl AsRef<str>) -> Result<Self, EmptyTopicName> {
+        let trimmed = raw.as_ref().trim();
+        if trimmed.is_empty() {
+            Err(EmptyTopicName)
+        } else {
+            Ok(Self(trimmed.to_owned()))
+        }
+    }
+
+    /// Used when reading trusted seed/catalog strings that are already validated.
     pub fn new(raw: impl Into<String>) -> Self {
         Self(raw.into())
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EmptyTopicName;
+
+impl fmt::Display for EmptyTopicName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("topic name must be non-empty after trim")
     }
 }
 

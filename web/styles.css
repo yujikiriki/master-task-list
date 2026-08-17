@@ -241,7 +241,57 @@ summary:hover { color: var(--ink); }
 .pair-body label { margin: 6px 0 2px; letter-spacing: 0.06em; }
 .pair-body textarea { width: 100%; font: var(--fs-4) var(--mono); }
 .pair-body button { align-self: flex-start; }
-.pair-disconnect { margin-top: 4px; }
+.connected-peers {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  background: var(--line-soft);
+  border: 1px solid var(--line);
+}
+
+.connected-peers li {
+  font: var(--fs-4) / 1.4 var(--sans);
+}
+
+.connected-peers.hidden,
+.pair-qr-error.hidden,
+.pair-scan.hidden,
+.pair-scan-note.hidden {
+  display: none;
+}
+
+.pair-qr svg {
+  display: block;
+  max-width: 220px;
+  height: auto;
+  margin: 8px 0;
+}
+
+.pair-qr-error,
+.pair-scan-note {
+  color: var(--muted);
+  font-size: var(--fs-4);
+  margin: 4px 0 8px;
+}
+
+.topic-panel,
+.topic-body,
+.topic-row {
+  margin-top: 8px;
+}
+
+.topic-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.pair-scan {
+  margin: 4px 0 8px;
+}
+ margin-top: 4px; }
 
 /* Portfolio sections */
 .portfolio-section { margin: 0 0 48px; scroll-margin-top: 88px; }

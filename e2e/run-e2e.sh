@@ -42,6 +42,8 @@ run_step() {
   if "$@"; then RESULT[$key]="PASS"; else RESULT[$key]="FAIL"; fi
 }
 
+# Scenario G (file://) does not need HTTP servers.
+
 cleanup() {
   [[ "${KEEP_SERVING}" == "1" ]] || bash "${SCRIPT_DIR}/serve.sh" stop >/dev/null 2>&1 || true
 }
@@ -74,11 +76,12 @@ run_step d "peer label persistence"        bash "${SCRIPT_DIR}/scenario-d-label.
 run_step e "corruption fallback notices"   bash "${SCRIPT_DIR}/scenario-e-corruption.sh"
 run_step f "validation banner on empty edit" bash "${SCRIPT_DIR}/scenario-f-validation.sh"
 run_step c "two-peer CRDT sync"            bash "${SCRIPT_DIR}/scenario-c-sync.sh"
+run_step g "file:// durability"            bash "${SCRIPT_DIR}/scenario-g-file-durability.sh"
 
 # --- Summary --------------------------------------------------------------
 echo ""; echo "==================== E2E summary ===================="
 fail=0
-for k in a b c d e f; do
+for k in a b c d e f g; do
   r="${RESULT[$k]:-skip}"
   printf "  Scenario %s : %s\n" "${k^^}" "${r}"
   [[ "${r}" == "FAIL" ]] && fail=1

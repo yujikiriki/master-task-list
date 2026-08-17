@@ -4,7 +4,9 @@
 
 **Created**: 2026-08-17
 
-**Status**: Draft
+**Status**: Complete
+
+**Closed**: 2026-08-17
 
 **Input**: User description: "Milestone 3 / Release 0.3 functional definition — The product becomes easier to organize and easier to connect. Users can change a task's bucket, year, and topic; create and rename topics; see navigation and filters update from current data; pair devices through QR when browser capabilities permit; fall back to copy/paste pairing at all times; and see a short list of currently connected peers. Classification changes synchronize like any other task mutation. Done remains a derived view."
 

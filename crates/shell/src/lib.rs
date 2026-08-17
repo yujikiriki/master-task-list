@@ -14,9 +14,11 @@ pub use crdt::{ApplyError, CrdtDoc, ImportError, Origin};
 pub use frame::{
     parse_frame, wrap_snapshot_frame, wrap_update_frame, FRAME_SNAPSHOT, FRAME_UPDATE,
 };
-pub use pairing::{decode_payload, encode_payload, PairingError, PairingPayload, PairingRole};
+pub use pairing::{decode_payload, encode_payload, qr_svg, PairingError, PairingPayload, PairingRole, QrError};
 pub use store::{
-    select_recovery, LocalStoreRecord, RecoveryOutcome, StoreError, DEFAULT_DEVICE_LABEL,
+    decode_fallback_record, encode_fallback_record, fallback_storage_key, fnv1a_hash,
+    rotate_record, select_recovery, LocalStoreRecord, RecoveryOutcome, StorageBackend,
+    StorageStatus, StoreError, DEFAULT_DEVICE_LABEL, SAVE_DEBOUNCE_MS,
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -30,6 +32,9 @@ pub use peer::PeerStatus;
 pub use ui::{bind_delegated, Ui, UiEvent};
 
 /// Mint a new TaskId in the shell (RNG lives here, not in core).
+///
+/// Topic ids are **not** UUID-minted: `CreateTopic.id` is `TopicId::from_name`
+/// in the UI. There is no `mint_topic_id()`.
 pub fn mint_task_id() -> core::TaskId {
     core::TaskId::new(uuid::Uuid::new_v4().to_string())
 }

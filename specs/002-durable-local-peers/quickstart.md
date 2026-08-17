@@ -28,6 +28,17 @@ cargo test -p shell   # includes crates/shell/tests/recovery.rs
 
 **Expect**: No manual recovery step; no dependency on any peer being online; task state matches step 2 exactly on every cycle.
 
+### Direct `file://` (desktop Chromium / Firefox)
+
+1. Open `master-task-list.html` by double-click or `file://` URL (not via a local HTTP server).
+2. Add tasks and create a topic; reload immediately (do not wait).
+3. Confirm tasks, topic, and `#storageStatus` show saved state.
+4. Close the browser completely and reopen the same file path; repeat at least three cycles.
+
+**Automated**: `bash e2e/scenario-g-file-durability.sh` (Playwright, Chromium + Firefox, includes fallback and pathname-isolation checks).
+
+**Expect**: Same durability as Scenario B without requiring HTTP; separate file copies at different paths do not share storage.
+
 ## Scenario C — Full Milestone 2 demonstration (spec US3 / SC-003)
 
 1. Open the release on laptop and Android; pair (offer → answer) as in Milestone 1.

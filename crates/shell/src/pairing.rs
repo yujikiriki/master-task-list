@@ -1,7 +1,8 @@
 //! Manual SDP offer/answer pairing payloads (contracts/peer-sync.md).
-//!
-//! M1 non-goals: QR pairing UI.
+//! QR encoding wraps the same payload string (contracts/qr-pairing.md).
 
+use qrcode::render::svg;
+use qrcode::{EcLevel, QrCode};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -67,6 +68,31 @@ pub fn answer_payload(sdp: String, ice_candidates: Vec<String>) -> PairingPayloa
         sdp,
         ice_candidates,
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QrError {
+    Encode(String),
+}
+
+impl std::fmt::Display for QrError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            QrError::Encode(msg) => write!(f, "QR encode failed: {msg}"),
+        }
+    }
+}
+
+/// Encode a pairing payload string as an SVG QR code.
+pub fn qr_svg(payload: &str) -> Result<String, QrError> {
+    let code = QrCode::with_error_correction_level(payload.as_bytes(), EcLevel::L)
+        .map_err(|e| QrError::Encode(e.to_string()))?;
+    Ok(code
+        .render()
+        .min_dimensions(200, 200)
+        .dark_color(svg::Color("#000000"))
+        .light_color(svg::Color("#ffffff"))
+        .build())
 }
 
 #[cfg(test)]

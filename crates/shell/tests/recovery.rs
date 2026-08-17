@@ -1,8 +1,12 @@
-//! Native tests for `select_recovery` and restored-snapshot peer exchange.
+//! Native tests for `select_recovery`, fallback encoding, and record rotation.
 
 use core::{decide, Bucket, Command, TaskId, TaskText, Timestamp, TopicId, TopicName};
 use shell::crdt::{CrdtDoc, Origin};
-use shell::store::{select_recovery, RecoveryOutcome};
+use shell::store::{
+    decode_fallback_record, encode_fallback_record, fallback_storage_key, fnv1a_hash,
+    rotate_record, select_recovery, LocalStoreRecord, RecoveryOutcome, StoreError,
+    DEFAULT_DEVICE_LABEL,
+};
 
 fn good_snapshot() -> Vec<u8> {
     CrdtDoc::new_empty().export_snapshot()
@@ -60,6 +64,63 @@ fn both_corrupt_is_unrecoverable() {
 #[test]
 fn both_absent_is_no_local_state() {
     assert_eq!(select_recovery(None, None), RecoveryOutcome::NoLocalState);
+}
+
+#[test]
+fn rotate_record_moves_current_to_previous() {
+    let first = good_snapshot();
+    let second = base_doc().export_snapshot();
+    let rec1 = rotate_record(None, first.clone(), 1, None);
+    assert_eq!(rec1.current_snapshot, first);
+    assert!(rec1.previous_snapshot.is_none());
+    assert_eq!(rec1.device_label, DEFAULT_DEVICE_LABEL);
+
+    let rec2 = rotate_record(Some(&rec1), second.clone(), 1, None);
+    assert_eq!(rec2.current_snapshot, second);
+    assert_eq!(rec2.previous_snapshot, Some(first));
+}
+
+#[test]
+fn rotate_record_skips_empty_current_for_previous() {
+    let nonempty = good_snapshot();
+    let existing = LocalStoreRecord {
+        schema_version: 1,
+        current_snapshot: Vec::new(),
+        previous_snapshot: Some(nonempty.clone()),
+        device_label: DEFAULT_DEVICE_LABEL.to_owned(),
+    };
+    let next = rotate_record(Some(&existing), vec![1, 2, 3], 1, None);
+    assert_eq!(next.previous_snapshot, Some(nonempty));
+    assert_eq!(next.current_snapshot, vec![1, 2, 3]);
+}
+
+#[test]
+fn fallback_encode_decode_roundtrip() {
+    let record = LocalStoreRecord {
+        schema_version: 2,
+        current_snapshot: good_snapshot(),
+        previous_snapshot: Some(vec![9, 8, 7]),
+        device_label: "Kitchen tablet".into(),
+    };
+    let json = encode_fallback_record(&record).expect("encode");
+    let decoded = decode_fallback_record(&json).expect("decode");
+    assert_eq!(decoded, record);
+}
+
+#[test]
+fn decode_corrupt_fallback_payload_fails() {
+    let err = decode_fallback_record("not-json").unwrap_err();
+    assert!(matches!(err, StoreError::DecodeFailed(_)));
+}
+
+#[test]
+fn fallback_storage_key_scopes_by_pathname() {
+    let a = fallback_storage_key("/tmp/copy-a.html");
+    let b = fallback_storage_key("/tmp/copy-b.html");
+    assert_ne!(a, b);
+    assert_eq!(a, fallback_storage_key("/tmp/copy-a.html"));
+    assert!(a.starts_with("master-task-list:v1:"));
+    assert_ne!(fnv1a_hash("/a"), fnv1a_hash("/b"));
 }
 
 /// A `CrdtDoc` restored via the LocalStore import path still participates in

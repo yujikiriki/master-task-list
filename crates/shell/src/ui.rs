@@ -1,8 +1,10 @@
 //! DOM bind/render for View + event → Command parsing.
 
 use core::{
-    Bucket, Command, TaskId, TaskText, TopicId, View, ViewParams, Year,
+    Bucket, Command, TaskId, TaskText, TopicId, TopicName, View, ViewParams, Year,
 };
+use crate::pairing::qr_svg;
+use crate::store::StorageStatus;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{
@@ -30,6 +32,9 @@ pub enum UiEvent {
     },
     DeviceLabelChanged(String),
     ValidationFailed(String),
+    ScanNote(String),
+    ScannedOffer(String),
+    ScannedAnswer(String),
 }
 
 pub struct Ui {
@@ -38,11 +43,15 @@ pub struct Ui {
     params: ViewParams,
     error: Option<String>,
     recovery_notice: Option<String>,
+    storage_status: Option<StorageStatus>,
     peer_status: String,
     peer_label: String,
     show_peer_label: bool,
     offer_out: String,
     answer_out: String,
+    qr_offer_error: Option<String>,
+    qr_answer_error: Option<String>,
+    scan_note: Option<String>,
 }
 
 impl Ui {
@@ -58,11 +67,15 @@ impl Ui {
             params: ViewParams::default(),
             error: None,
             recovery_notice: None,
+            storage_status: None,
             peer_status: "Disconnected".into(),
             peer_label: "Paired device".into(),
             show_peer_label: false,
             offer_out: String::new(),
             answer_out: String::new(),
+            qr_offer_error: None,
+            qr_answer_error: None,
+            scan_note: None,
         };
         ui.build_chrome()?;
         Ok(ui)
@@ -100,12 +113,44 @@ impl Ui {
         self.recovery_notice = None;
     }
 
+    pub fn set_storage_status(&mut self, status: StorageStatus) {
+        self.storage_status = Some(status);
+    }
+
+    pub fn clear_storage_status(&mut self) {
+        self.storage_status = None;
+    }
+
     pub fn set_offer_payload(&mut self, payload: impl Into<String>) {
         self.offer_out = payload.into();
     }
 
     pub fn set_answer_payload(&mut self, payload: impl Into<String>) {
         self.answer_out = payload.into();
+    }
+
+    pub fn set_scan_note(&mut self, msg: Option<String>) {
+        self.scan_note = msg;
+    }
+
+    pub fn set_offer_input(&mut self, payload: &str) {
+        if let Some(t) = self
+            .document
+            .get_element_by_id("pair-offer-in")
+            .and_then(|e| e.dyn_into::<HtmlTextAreaElement>().ok())
+        {
+            t.set_value(payload);
+        }
+    }
+
+    pub fn set_answer_input(&mut self, payload: &str) {
+        if let Some(t) = self
+            .document
+            .get_element_by_id("pair-answer-in")
+            .and_then(|e| e.dyn_into::<HtmlTextAreaElement>().ok())
+        {
+            t.set_value(payload);
+        }
     }
 
     pub fn offer_input(&self) -> String {
@@ -145,6 +190,7 @@ impl Ui {
       <option value="someday">Someday / Maybe</option>
     </select>
     <select id="yearFilter"><option value="all">All years</option></select>
+    <select id="topicFilter"><option value="all">All topics</option></select>
     <span id="peerStatus" class="status">Peer: Disconnected</span>
     <label id="peerLabelWrap" class="peer-label hidden">
       <input id="deviceLabel" type="text" placeholder="Paired device" maxlength="64" aria-label="Local nickname for the paired device">
@@ -177,8 +223,25 @@ impl Ui {
             <option value="experiment">Experiments</option>
             <option value="someday">Someday / Maybe</option>
           </select>
-          <select id="addYear"></select>
+          <input id="addYear" type="text" list="yearDatalist" placeholder="Year (optional)">
+          <datalist id="yearDatalist"></datalist>
           <select id="addTopic"></select>
+        </div>
+      </details>
+    </section>
+    <section class="topic-panel">
+      <details>
+        <summary>Manage topics</summary>
+        <div class="topic-body">
+          <div class="topic-row">
+            <input id="newTopicName" type="text" placeholder="New topic name">
+            <button id="createTopic" type="button">Create topic</button>
+          </div>
+          <div class="topic-row">
+            <select id="renameTopicSelect"></select>
+            <input id="renameTopicName" type="text" placeholder="New name">
+            <button id="renameTopic" type="button">Rename topic</button>
+          </div>
         </div>
       </details>
     </section>
@@ -186,26 +249,36 @@ impl Ui {
     <details class="pair-panel">
       <summary>Pair a device (LAN)</summary>
       <div class="pair-body">
-        <p class="pair-help">Copy/paste pairing payloads between two browsers on the same network. No QR in this release.</p>
+        <p class="pair-help">Pair via QR when a camera is available, or copy/paste the payloads below. Copy/paste always works.</p>
+        <ul id="connectedPeers" class="connected-peers hidden"></ul>
         <div class="pair-flow">
           <button id="createOffer" type="button">Create offer</button>
           <label>Offer out</label>
           <textarea id="pair-offer-out" readonly rows="3"></textarea>
+          <div id="pair-offer-qr" class="pair-qr"></div>
+          <p id="pair-offer-qr-error" class="pair-qr-error hidden"></p>
+          <button id="scanOffer" type="button" class="pair-scan hidden">Scan offer QR</button>
           <label>Paste answer</label>
           <textarea id="pair-answer-in" rows="3"></textarea>
+          <button id="scanAnswer" type="button" class="pair-scan hidden">Scan answer QR</button>
           <button id="acceptAnswer" type="button">Accept answer</button>
         </div>
         <div class="pair-flow">
           <label>Paste offer</label>
           <textarea id="pair-offer-in" rows="3"></textarea>
+          <button id="scanOfferIn" type="button" class="pair-scan hidden">Scan offer QR</button>
           <button id="acceptOffer" type="button">Accept offer / create answer</button>
           <label>Answer out</label>
           <textarea id="pair-answer-out" readonly rows="3"></textarea>
+          <div id="pair-answer-qr" class="pair-qr"></div>
+          <p id="pair-answer-qr-error" class="pair-qr-error hidden"></p>
         </div>
+        <p id="scanNote" class="pair-scan-note hidden"></p>
         <button id="disconnect" type="button" class="pair-disconnect">Disconnect</button>
       </div>
     </details>
-    <p class="footer-note">Task state is saved locally in this browser. Close and reopen to recover it. Pairing is still LAN-only, two devices at a time.</p>
+    <p id="storageStatus" class="storage-status hidden"></p>
+    <p class="footer-note">Task state is saved locally in this browser. Close and reopen to recover it. Pairing is LAN-only, two devices at a time.</p>
   </main>
 </div>
 "#,
@@ -213,22 +286,20 @@ impl Ui {
         Ok(())
     }
 
-    pub fn render(
-        &mut self,
-        view: &View,
-        params: &ViewParams,
-        topics: &[(TopicId, String)],
-        years: &[String],
-    ) {
+    pub fn render(&mut self, view: &View, params: &ViewParams) {
         self.params = params.clone();
-        self.render_filters(years);
-        self.render_add_controls(topics, years);
+        self.render_filters(&view.available_years);
+        self.render_topic_filter(&view.available_topics);
+        self.render_add_controls(&view.available_topics, &view.available_years);
+        self.render_topic_controls(&view.available_topics);
         self.render_metrics(view);
         self.render_nav(view);
-        self.render_list(view, topics, years);
+        self.render_list(view);
         self.render_pairing_chrome();
+        self.render_connected_peers();
         self.render_error();
         self.render_recovery_notice();
+        self.render_storage_status();
     }
 
     fn render_filters(&self, years: &[String]) {
@@ -271,15 +342,48 @@ impl Ui {
         }
     }
 
+    fn render_topic_filter(&self, topics: &[(TopicId, String)]) {
+        if let Some(sel) = self
+            .document
+            .get_element_by_id("topicFilter")
+            .and_then(|e| e.dyn_into::<HtmlSelectElement>().ok())
+        {
+            let current = match &self.params.selected_topic {
+                Some(t) => t.as_str().to_owned(),
+                None => "all".to_owned(),
+            };
+            sel.set_inner_html(r#"<option value="all">All topics</option>"#);
+            for (id, name) in topics {
+                append_option(&self.document, &sel, id.as_str(), name, id.as_str() == current);
+            }
+            if topics.iter().any(|(id, _)| id.as_str() == current) || current == "all" {
+                sel.set_value(&current);
+            } else {
+                sel.set_value("all");
+            }
+        }
+    }
+
     fn render_add_controls(&self, topics: &[(TopicId, String)], years: &[String]) {
-        if let Some(sel) = element_by_id::<HtmlSelectElement>(&self.document, "addYear") {
-            sel.set_inner_html(r#"<option value="">(no year)</option>"#);
+        if let Some(dl) = self.document.get_element_by_id("yearDatalist") {
+            dl.set_inner_html("");
             for y in years {
-                append_option(&self.document, &sel, y, y, false);
+                let opt = self.document.create_element("option").unwrap();
+                opt.set_attribute("value", y).ok();
+                dl.append_child(&opt).ok();
             }
         }
         if let Some(sel) = element_by_id::<HtmlSelectElement>(&self.document, "addTopic") {
             sel.set_inner_html(r#"<option value="">(no topic)</option>"#);
+            for (id, name) in topics {
+                append_option(&self.document, &sel, id.as_str(), name, false);
+            }
+        }
+    }
+
+    fn render_topic_controls(&self, topics: &[(TopicId, String)]) {
+        if let Some(sel) = element_by_id::<HtmlSelectElement>(&self.document, "renameTopicSelect") {
+            sel.set_inner_html("");
             for (id, name) in topics {
                 append_option(&self.document, &sel, id.as_str(), name, false);
             }
@@ -364,9 +468,30 @@ impl Ui {
             }
             inner.append_child(&group).ok();
         }
+        if !view.available_topics.is_empty() {
+            let group = self.document.create_element("div").unwrap();
+            group.set_class_name("category-nav-group");
+            let title = self.document.create_element("div").unwrap();
+            title.set_class_name("category-nav-title");
+            title.set_text_content(Some("All topics"));
+            group.append_child(&title).ok();
+            for (id, label) in &view.available_topics {
+                let a = self.document.create_element("a").unwrap();
+                a.set_class_name("category-nav-topic");
+                a.set_attribute(
+                    "href",
+                    &format!("#topic-nav-{}", id.as_str().replace(' ', "_")),
+                )
+                .ok();
+                a.set_text_content(Some(label));
+                group.append_child(&a).ok();
+            }
+            inner.append_child(&group).ok();
+        }
     }
 
-    fn render_list(&self, view: &View, topics: &[(TopicId, String)], years: &[String]) {
+    fn render_list(&self, view: &View) {
+        let topics = &view.available_topics;
         let Some(list) = self.document.get_element_by_id("list") else {
             return;
         };
@@ -398,7 +523,7 @@ impl Ui {
                     ));
                     append_heading(&self.document, &t, "h4", &topic.label);
                     for task in &topic.tasks {
-                        t.append_child(&self.task_row(task, topics, years, false))
+                        t.append_child(&self.task_row(task, topics, false))
                             .ok();
                     }
                     y.append_child(&t).ok();
@@ -423,7 +548,7 @@ impl Ui {
             topic.set_class_name("topic");
             for task in &view.done_tasks {
                 topic
-                    .append_child(&self.task_row(task, topics, years, true))
+                    .append_child(&self.task_row(task, topics, true))
                     .ok();
             }
             sec.append_child(&topic).ok();
@@ -436,7 +561,6 @@ impl Ui {
         &self,
         task: &core::ViewTask,
         topics: &[(TopicId, String)],
-        years: &[String],
         in_done: bool,
     ) -> Element {
         let row = self.document.create_element("div").unwrap();
@@ -453,7 +577,7 @@ impl Ui {
         row.append_child(&self.task_meta(task)).ok();
 
         if !in_done {
-            row.append_child(&self.task_reclass_panel(task, topics, years))
+            row.append_child(&self.task_reclass_panel(task, topics))
                 .ok();
         }
 
@@ -491,7 +615,6 @@ impl Ui {
         &self,
         task: &core::ViewTask,
         topics: &[(TopicId, String)],
-        years: &[String],
     ) -> Element {
         let reclass = self.document.create_element("details").unwrap();
         reclass.set_class_name("reclass");
@@ -521,21 +644,14 @@ impl Ui {
 
         let year_sel = self
             .document
-            .create_element("select")
+            .create_element("input")
             .unwrap()
-            .dyn_into::<HtmlSelectElement>()
+            .dyn_into::<HtmlInputElement>()
             .unwrap();
+        year_sel.set_type("text");
         year_sel.set_class_name("reclass-year");
-        append_option(&self.document, &year_sel, "", "(year)", task.year.is_none());
-        for y in years {
-            append_option(
-                &self.document,
-                &year_sel,
-                y,
-                y,
-                task.year.as_deref() == Some(y.as_str()),
-            );
-        }
+        year_sel.set_attribute("list", "yearDatalist").ok();
+        year_sel.set_value(task.year.as_deref().unwrap_or(""));
         reclass_body.append_child(&year_sel).ok();
 
         let topic_sel = self
@@ -566,7 +682,7 @@ impl Ui {
         reclass
     }
 
-    fn render_pairing_chrome(&self) {
+    fn render_pairing_chrome(&mut self) {
         if let Some(t) = self
             .document
             .get_element_by_id("pair-offer-out")
@@ -580,6 +696,103 @@ impl Ui {
             .and_then(|e| e.dyn_into::<HtmlTextAreaElement>().ok())
         {
             t.set_value(&self.answer_out);
+        }
+        self.render_qr_slot("pair-offer-qr", "pair-offer-qr-error", self.offer_out.clone(), true);
+        self.render_qr_slot(
+            "pair-answer-qr",
+            "pair-answer-qr-error",
+            self.answer_out.clone(),
+            false,
+        );
+        self.update_scan_controls();
+        if let Some(el) = self.document.get_element_by_id("scanNote") {
+            match &self.scan_note {
+                Some(msg) => {
+                    el.set_class_name("pair-scan-note");
+                    el.set_text_content(Some(msg));
+                }
+                None => {
+                    el.set_class_name("pair-scan-note hidden");
+                    el.set_text_content(None);
+                }
+            }
+        }
+    }
+
+    fn render_qr_slot(
+        &mut self,
+        container_id: &str,
+        error_id: &str,
+        payload: String,
+        is_offer: bool,
+    ) {
+        let err_slot = if is_offer {
+            &mut self.qr_offer_error
+        } else {
+            &mut self.qr_answer_error
+        };
+        if let Some(el) = self.document.get_element_by_id(container_id) {
+            if payload.trim().is_empty() {
+                el.set_inner_html("");
+                *err_slot = None;
+            } else {
+                match qr_svg(&payload) {
+                    Ok(svg) => {
+                        el.set_inner_html(&svg);
+                        *err_slot = None;
+                    }
+                    Err(e) => {
+                        el.set_inner_html("");
+                        *err_slot = Some(e.to_string());
+                    }
+                }
+            }
+        }
+        if let Some(el) = self.document.get_element_by_id(error_id) {
+            let msg = err_slot.clone();
+            match msg {
+                Some(m) => {
+                    el.set_class_name("pair-qr-error");
+                    el.set_text_content(Some(&m));
+                }
+                None => {
+                    el.set_class_name("pair-qr-error hidden");
+                    el.set_text_content(None);
+                }
+            }
+        }
+    }
+
+    fn update_scan_controls(&self) {
+        let supported = barcode_detector_supported();
+        for id in ["scanOffer", "scanOfferIn", "scanAnswer"] {
+            if let Some(btn) = self.document.get_element_by_id(id) {
+                btn.set_class_name(if supported {
+                    "pair-scan"
+                } else {
+                    "pair-scan hidden"
+                });
+            }
+        }
+    }
+
+    fn render_connected_peers(&self) {
+        let Some(list) = self.document.get_element_by_id("connectedPeers") else {
+            return;
+        };
+        let show = matches!(
+            self.peer_status.as_str(),
+            "Connected" | "Syncing" | "Synced"
+        );
+        if show {
+            list.set_class_name("connected-peers");
+            list.set_inner_html("");
+            let item = self.document.create_element("li").unwrap();
+            item.set_text_content(Some(&self.peer_label));
+            list.append_child(&item).ok();
+        } else {
+            list.set_class_name("connected-peers hidden");
+            list.set_inner_html("");
         }
     }
 
@@ -607,6 +820,31 @@ impl Ui {
                 }
                 None => {
                     el.set_class_name("notice hidden");
+                    el.set_text_content(None);
+                }
+            }
+        }
+    }
+
+    fn render_storage_status(&self) {
+        if let Some(el) = self.document.get_element_by_id("storageStatus") {
+            match &self.storage_status {
+                Some(StorageStatus::Saved) => {
+                    el.set_class_name("storage-status saved");
+                    el.set_text_content(Some(StorageStatus::Saved.message()));
+                }
+                Some(StorageStatus::Saving) => {
+                    el.set_class_name("storage-status saving");
+                    el.set_text_content(Some(StorageStatus::Saving.message()));
+                }
+                Some(StorageStatus::Unavailable(msg)) => {
+                    el.set_class_name("storage-status unavailable");
+                    el.set_text_content(Some(&format!(
+                        "Changes are not saved — {msg}. Task list works but will not survive reload."
+                    )));
+                }
+                None => {
+                    el.set_class_name("storage-status hidden");
                     el.set_text_content(None);
                 }
             }
@@ -671,7 +909,7 @@ where
         closure.forget();
     }
 
-    for id in ["bucketFilter", "yearFilter"] {
+    for id in ["bucketFilter", "yearFilter", "topicFilter"] {
         if let Some(sel) = document.get_element_by_id(id) {
             let emit2 = emit.clone();
             let doc = document.clone();
@@ -726,6 +964,45 @@ where
             .add_event_listener_with_callback("change", closure.as_ref().unchecked_ref())
             .ok();
         closure.forget();
+    }
+
+    if let Some(btn) = document.get_element_by_id("createTopic") {
+        let emit2 = emit.clone();
+        let doc = document.clone();
+        let closure = Closure::wrap(Box::new(move |_ev: Event| {
+            submit_create_topic(&doc, &emit2);
+        }) as Box<dyn FnMut(Event)>);
+        btn.add_event_listener_with_callback("click", closure.as_ref().unchecked_ref())
+            .ok();
+        closure.forget();
+    }
+
+    if let Some(btn) = document.get_element_by_id("renameTopic") {
+        let emit2 = emit.clone();
+        let doc = document.clone();
+        let closure = Closure::wrap(Box::new(move |_ev: Event| {
+            submit_rename_topic(&doc, &emit2);
+        }) as Box<dyn FnMut(Event)>);
+        btn.add_event_listener_with_callback("click", closure.as_ref().unchecked_ref())
+            .ok();
+        closure.forget();
+    }
+
+    for (id, event) in [
+        ("scanOfferIn", UiScanEvent::Offer),
+        ("scanOffer", UiScanEvent::Offer),
+        ("scanAnswer", UiScanEvent::Answer),
+    ] {
+        if let Some(btn) = document.get_element_by_id(id) {
+            let emit2 = emit.clone();
+            let scan_event = event;
+            let closure = Closure::wrap(Box::new(move |_ev: Event| {
+                start_qr_scan(scan_event, emit2.clone());
+            }) as Box<dyn FnMut(Event)>);
+            btn.add_event_listener_with_callback("click", closure.as_ref().unchecked_ref())
+                .ok();
+            closure.forget();
+        }
     }
 
     for (id, ev) in [
@@ -798,13 +1075,23 @@ where
                         .query_selector(".reclass-year")
                         .ok()
                         .flatten()
-                        .and_then(|e| e.dyn_into::<HtmlSelectElement>().ok())
-                        .and_then(|s| {
-                            let v = s.value();
-                            if v.is_empty() {
-                                None
+                        .and_then(|e| {
+                            if let Ok(input) = e.clone().dyn_into::<HtmlInputElement>() {
+                                let v = input.value();
+                                if v.trim().is_empty() {
+                                    None
+                                } else {
+                                    Year::try_new(v).ok()
+                                }
+                            } else if let Ok(sel) = e.dyn_into::<HtmlSelectElement>() {
+                                let v = sel.value();
+                                if v.is_empty() {
+                                    None
+                                } else {
+                                    Year::try_new(v).ok()
+                                }
                             } else {
-                                Year::try_new(v).ok()
+                                None
                             }
                         });
                     let topic = row
@@ -939,10 +1226,10 @@ where
         .unwrap_or(Bucket::ActiveProjects);
     let year = document
         .get_element_by_id("addYear")
-        .and_then(|e| e.dyn_into::<HtmlSelectElement>().ok())
+        .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
         .and_then(|s| {
             let v = s.value();
-            if v.is_empty() {
+            if v.trim().is_empty() {
                 None
             } else {
                 Year::try_new(v).ok()
@@ -985,7 +1272,237 @@ fn read_view_params_from_dom(document: &Document) -> ViewParams {
             Year::try_new(year.value()).ok()
         };
     }
+    if let Some(topic) = element_by_id::<HtmlSelectElement>(document, "topicFilter") {
+        params.selected_topic = if topic.value() == "all" {
+            None
+        } else {
+            Some(TopicId::new(topic.value()))
+        };
+    }
     params
+}
+
+fn submit_create_topic<F>(document: &Document, emit: &std::rc::Rc<std::cell::RefCell<F>>)
+where
+    F: FnMut(UiEvent) + 'static,
+{
+    let name_raw = document
+        .get_element_by_id("newTopicName")
+        .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+        .map(|i| i.value())
+        .unwrap_or_default();
+    match TopicName::try_new(name_raw) {
+        Ok(name) => {
+            let id = TopicId::from_name(&name);
+            emit.borrow_mut()(UiEvent::Command(Command::CreateTopic { id, name }));
+            if let Some(input) = document
+                .get_element_by_id("newTopicName")
+                .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+            {
+                input.set_value("");
+            }
+        }
+        Err(e) => emit.borrow_mut()(UiEvent::ValidationFailed(e.to_string())),
+    }
+}
+
+fn submit_rename_topic<F>(document: &Document, emit: &std::rc::Rc<std::cell::RefCell<F>>)
+where
+    F: FnMut(UiEvent) + 'static,
+{
+    let Some(old_id) = document
+        .get_element_by_id("renameTopicSelect")
+        .and_then(|e| e.dyn_into::<HtmlSelectElement>().ok())
+        .and_then(|s| {
+            let v = s.value();
+            if v.is_empty() {
+                None
+            } else {
+                Some(TopicId::new(v))
+            }
+        })
+    else {
+        emit.borrow_mut()(UiEvent::ValidationFailed("select a topic to rename".into()));
+        return;
+    };
+    let name_raw = document
+        .get_element_by_id("renameTopicName")
+        .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+        .map(|i| i.value())
+        .unwrap_or_default();
+    match TopicName::try_new(name_raw) {
+        Ok(name) => {
+            emit.borrow_mut()(UiEvent::Command(Command::RenameTopic {
+                id: old_id,
+                name,
+            }));
+            if let Some(input) = document
+                .get_element_by_id("renameTopicName")
+                .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+            {
+                input.set_value("");
+            }
+        }
+        Err(e) => emit.borrow_mut()(UiEvent::ValidationFailed(e.to_string())),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum UiScanEvent {
+    Offer,
+    Answer,
+}
+
+fn barcode_detector_supported() -> bool {
+    js_sys::Reflect::has(&js_sys::global(), &JsValue::from_str("BarcodeDetector")).unwrap_or(false)
+}
+
+fn start_qr_scan<F>(target: UiScanEvent, emit: std::rc::Rc<std::cell::RefCell<F>>)
+where
+    F: FnMut(UiEvent) + 'static,
+{
+    if !barcode_detector_supported() {
+        emit.borrow_mut()(UiEvent::ScanNote(
+            "QR scan is not available in this browser — use copy/paste.".into(),
+        ));
+        return;
+    }
+    wasm_bindgen_futures::spawn_local(async move {
+        match scan_qr_from_camera().await {
+            Ok(payload) => {
+                let event = match target {
+                    UiScanEvent::Offer => UiEvent::ScannedOffer(payload),
+                    UiScanEvent::Answer => UiEvent::ScannedAnswer(payload),
+                };
+                emit.borrow_mut()(event);
+            }
+            Err(msg) => {
+                emit.borrow_mut()(UiEvent::ScanNote(msg));
+            }
+        }
+    });
+}
+
+async fn scan_qr_from_camera() -> Result<String, String> {
+    use wasm_bindgen_futures::JsFuture;
+    use web_sys::{HtmlVideoElement, MediaStreamConstraints, MediaTrackConstraints};
+
+    let window = web_sys::window().ok_or_else(|| "no window".to_string())?;
+    let navigator = window.navigator();
+    let media = navigator
+        .media_devices()
+        .map_err(|_| "camera API unavailable".to_string())?;
+
+    let mut constraints = MediaStreamConstraints::new();
+    constraints.video(&JsValue::from_bool(true));
+
+    let stream = match JsFuture::from(
+        media
+            .get_user_media_with_constraints(&constraints)
+            .map_err(|_| "camera request failed".to_string())?,
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(_) => {
+            let mut video_constraints = MediaTrackConstraints::new();
+            video_constraints.facing_mode(&JsValue::from_str("environment"));
+            constraints = MediaStreamConstraints::new();
+            constraints.video(&video_constraints);
+            JsFuture::from(
+                media
+                    .get_user_media_with_constraints(&constraints)
+                    .map_err(|_| "camera permission denied".to_string())?,
+            )
+            .await
+            .map_err(|_| "camera permission denied — use copy/paste".to_string())?
+        }
+    };
+
+    let document = window.document().ok_or_else(|| "no document".to_string())?;
+    let video: HtmlVideoElement = document
+        .create_element("video")
+        .map_err(|_| "video element failed".to_string())?
+        .dyn_into()
+        .map_err(|_| "video cast failed".to_string())?;
+    video.set_autoplay(true);
+    video.set_muted(true);
+    let stream: web_sys::MediaStream = stream
+        .dyn_into()
+        .map_err(|_| "stream cast failed".to_string())?;
+    video.set_src_object(Some(&stream));
+
+    delay_ms(500).await;
+
+    let formats = js_sys::Array::new();
+    formats.push(&JsValue::from_str("qr_code"));
+    let detector = create_barcode_detector(&formats)
+        .map_err(|_| "BarcodeDetector init failed".to_string())?;
+
+    let payload = detect_once(&detector, &video).await?;
+    for i in 0..stream.get_tracks().length() {
+        let track_val = stream.get_tracks().get(i);
+        if let Ok(track) = track_val.dyn_into::<web_sys::MediaStreamTrack>() {
+            track.stop();
+        }
+    }
+    Ok(payload)
+}
+
+async fn detect_once(
+    detector: &js_sys::Object,
+    video: &web_sys::HtmlVideoElement,
+) -> Result<String, String> {
+    use wasm_bindgen_futures::JsFuture;
+
+    let detect = js_sys::Reflect::get(detector, &JsValue::from_str("detect"))
+        .map_err(|_| "scan failed — use copy/paste".to_string())?;
+    let detect_fn = detect
+        .dyn_into::<js_sys::Function>()
+        .map_err(|_| "scan failed — use copy/paste".to_string())?;
+
+    for _ in 0..30 {
+        let promise = detect_fn
+            .call1(detector, video)
+            .map_err(|_| "scan failed — use copy/paste".to_string())?;
+        let result = js_sys::Promise::from(promise);
+        let result = JsFuture::from(result)
+            .await
+            .map_err(|_| "scan failed — use copy/paste".to_string())?;
+        let arr = js_sys::Array::from(&result);
+        if arr.length() > 0 {
+            if let Some(first) = arr.get(0).dyn_into::<js_sys::Object>().ok() {
+                let raw = js_sys::Reflect::get(&first, &JsValue::from_str("rawValue"))
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_default();
+                if !raw.trim().is_empty() {
+                    return Ok(raw);
+                }
+            }
+        }
+        delay_ms(200).await;
+    }
+    Err("no QR code detected — use copy/paste".to_string())
+}
+
+fn create_barcode_detector(formats: &js_sys::Array) -> Result<js_sys::Object, JsValue> {
+    let ctor = js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("BarcodeDetector"))?;
+    let ctor = ctor.dyn_into::<js_sys::Function>()?;
+    let args = js_sys::Array::new();
+    args.push(formats);
+    let detector = js_sys::Reflect::construct(&ctor, &args)?;
+    detector.dyn_into::<js_sys::Object>()
+}
+
+async fn delay_ms(ms: i32) {
+    use wasm_bindgen_futures::JsFuture;
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        if let Some(w) = web_sys::window() {
+            let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+        }
+    });
+    let _ = JsFuture::from(promise).await;
 }
 
 struct ListRenderState {

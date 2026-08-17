@@ -51,7 +51,7 @@ fn check_boundary() -> Result<(), String> {
         .and_then(|v| v.as_table())
         .cloned()
         .unwrap_or_default();
-    let forbidden = ["loro", "web-sys", "js-sys", "wasm-bindgen", "getrandom"];
+    let forbidden = ["loro", "web-sys", "js-sys", "wasm-bindgen", "getrandom", "qrcode"];
     let mut leaks = Vec::new();
     for dep in forbidden {
         if deps.contains_key(dep) {

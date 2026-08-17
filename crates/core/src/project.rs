@@ -7,6 +7,7 @@ pub struct ViewParams {
     pub search_text: String,
     pub selected_bucket: Option<Bucket>,
     pub selected_year: Option<Year>,
+    pub selected_topic: Option<TopicId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,11 +57,39 @@ pub struct View {
     pub metrics: Metrics,
     pub sections: Vec<ViewSection>,
     pub done_tasks: Vec<ViewTask>,
+    /// Every topic in state.topics (empty topics included).
+    pub available_topics: Vec<(TopicId, String)>,
+    /// Distinct years present on tasks, sorted.
+    pub available_years: Vec<String>,
 }
 
 pub fn project(state: &TaskState, params: &ViewParams) -> View {
     let metrics = compute_metrics(state);
-    let search = params.search_text.trim().to_lowercase();
+    let available_topics = state
+        .topics
+        .iter()
+        .map(|(id, name)| (id.clone(), name.as_str().to_owned()))
+        .collect();
+    let mut available_years: Vec<String> = state
+        .tasks
+        .values()
+        .filter_map(|t| t.year.as_ref().map(|y| y.as_str().to_owned()))
+        .collect();
+    available_years.sort();
+    available_years.dedup();
+
+    let effective_topic = params.selected_topic.as_ref().and_then(|selected| {
+        if state.topics.contains_key(selected) {
+            Some(selected.clone())
+        } else {
+            None
+        }
+    });
+    let filter_params = ViewParams {
+        selected_topic: effective_topic,
+        ..params.clone()
+    };
+    let search = filter_params.search_text.trim().to_lowercase();
 
     let mut sections: Vec<ViewSection> = Bucket::ALL
         .into_iter()
@@ -77,7 +106,7 @@ pub fn project(state: &TaskState, params: &ViewParams) -> View {
         let Some(task) = state.tasks.get(id) else {
             continue;
         };
-        if !visible(task, params, &search) {
+        if !visible(task, &filter_params, &search) {
             continue;
         }
         let row = to_view_task(state, task);
@@ -104,6 +133,8 @@ pub fn project(state: &TaskState, params: &ViewParams) -> View {
         metrics,
         sections,
         done_tasks,
+        available_topics,
+        available_years,
     }
 }
 
@@ -138,6 +169,12 @@ fn visible(task: &Task, params: &ViewParams, search: &str) -> bool {
     if let Some(ref year) = params.selected_year {
         match &task.year {
             Some(y) if y == year => {}
+            _ => return false,
+        }
+    }
+    if let Some(ref topic) = params.selected_topic {
+        match &task.topic {
+            Some(t) if t == topic => {}
             _ => return false,
         }
     }
@@ -283,5 +320,61 @@ mod tests {
             .find(|s| s.bucket == Bucket::ImmediateFinancial)
             .unwrap();
         assert_eq!(financial.years[0].topics[0].tasks[0].id.as_str(), "a");
+    }
+
+    #[test]
+    fn available_topics_includes_empty_topic() {
+        let mut state = state_two();
+        state
+            .topics
+            .insert(TopicId::new("Empty"), TopicName::new("Empty"));
+        let view = project(&state, &ViewParams::default());
+        assert!(view
+            .available_topics
+            .iter()
+            .any(|(id, _)| id.as_str() == "Empty"));
+    }
+
+    #[test]
+    fn available_years_includes_assigned_year() {
+        let state = state_two();
+        let view = project(&state, &ViewParams::default());
+        assert!(view.available_years.contains(&"2026".to_owned()));
+    }
+
+    #[test]
+    fn selected_topic_filters_visibility() {
+        let state = state_two();
+        let params = ViewParams {
+            selected_topic: Some(TopicId::new("Taxes")),
+            ..ViewParams::default()
+        };
+        let view = project(&state, &params);
+        let visible: usize = view
+            .sections
+            .iter()
+            .flat_map(|s| &s.years)
+            .flat_map(|y| &y.topics)
+            .map(|t| t.tasks.len())
+            .sum();
+        assert_eq!(visible, 2);
+    }
+
+    #[test]
+    fn missing_selected_topic_is_unset() {
+        let state = state_two();
+        let params = ViewParams {
+            selected_topic: Some(TopicId::new("Gone")),
+            ..ViewParams::default()
+        };
+        let view = project(&state, &params);
+        let visible: usize = view
+            .sections
+            .iter()
+            .flat_map(|s| &s.years)
+            .flat_map(|y| &y.topics)
+            .map(|t| t.tasks.len())
+            .sum();
+        assert_eq!(visible, 2);
     }
 }

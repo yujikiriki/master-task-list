@@ -33,6 +33,7 @@ Individual scenarios (need servers up — `bash e2e/serve.sh start` first):
 
 ```bash
 bash e2e/scenario-c-sync.sh        # two-peer pair / live sync / offline / converge
+bash e2e/scenario-g-file-durability.sh  # direct file:// (Chromium + Firefox)
 bash e2e/scenario-b-durability.sh
 bash e2e/scenario-d-label.sh
 bash e2e/scenario-e-corruption.sh
@@ -51,6 +52,7 @@ bash e2e/scenario-e-corruption.sh
 |---|---|---|
 | **A** — `select_recovery` (native) | `cargo test -p core && -p shell` | Full |
 | **B** — close/reopen durability | barebrowse (1 peer) | Full (reload proxy, 3 cycles) |
+| **G** — direct `file://` durability | Playwright (Chromium + Firefox) | Full (immediate reload, fallback, isolation) |
 | **C** — two-peer diverge/reconnect/converge | barebrowse (2 procs) + MCP (2 pages) | **Full, automated** |
 | **D** — peer nickname | barebrowse (1 peer) | Label hidden + persistence; FR-008 (other device) manual |
 | **E** — corruption fallback | barebrowse (1 peer) | Full (FR-011 + FR-012 notices) |
@@ -77,7 +79,8 @@ e2e/
   serve.sh             start/stop two loopback static servers
   lib/common.sh        peer-parametrized barebrowse helpers (open/eval/pair/…)
   scenario-c-sync.sh   two-peer CRDT sync (barebrowse, 2 processes)
-  scenario-b-durability.sh
+  scenario-g-file-durability.sh / .mjs  file:// durability (Playwright)
+  package.json             Playwright dependency for Scenario G
   scenario-d-label.sh
   scenario-e-corruption.sh
   mcp-playbook.md      Scenario C via chrome-devtools MCP (1 browser, 2 pages)
@@ -86,11 +89,7 @@ e2e/
 
 ## Notes, risks, findings
 
-- **`file://` doesn't work here.** The barebrowse daemon fails to start against a
-  `file://` URL on this Chromium build, and some builds also block IndexedDB on
-  `file://`. The suite therefore serves over `http://127.0.0.1`. The existing
-  `specs/002-.../automation/*.sh` scripts were taught to honor `HTML_URL` so they
-  can run over http too.
+- **Direct `file://`**: Scenario G uses Playwright persistent profiles against `file://` URLs. The barebrowse HTTP suite (B–F) still serves over `http://127.0.0.1` because barebrowse cannot open `file://` on all builds. Normal desktop use supports opening `master-task-list.html` directly (IndexedDB or localStorage fallback).
 - **Two bugs surfaced while building this suite** (both latency-masked, so they
   never showed up in manual two-device testing over a real network):
   1. **Offerer sync race — fixed.** `accept_answer` (`crates/app/src/lib.rs`)

@@ -104,6 +104,32 @@ impl CrdtDoc {
                         }
                     }
                 }
+                Op::SetTopic { id, name } => {
+                    let meta = self.doc.get_map("meta");
+                    let topics = meta
+                        .get("topics")
+                        .and_then(|v| match v {
+                            loro::ValueOrContainer::Container(c) => c.into_map().ok(),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| {
+                            meta.insert_container("topics", LoroMap::new())
+                                .expect("topics map")
+                        });
+                    topics
+                        .insert(id.as_str(), name.as_str().to_owned())
+                        .map_err(|e| ApplyError::FieldWriteFailed(format!("topic: {e}")))?;
+                }
+                Op::RemoveTopic { id } => {
+                    let meta = self.doc.get_map("meta");
+                    if let Some(loro::ValueOrContainer::Container(c)) = meta.get("topics") {
+                        if let Ok(topics) = c.into_map() {
+                            topics
+                                .delete(id.as_str())
+                                .map_err(|e| ApplyError::FieldWriteFailed(format!("topic: {e}")))?;
+                        }
+                    }
+                }
             }
         }
         self.doc.commit();
@@ -136,8 +162,11 @@ impl CrdtDoc {
                         }
                         _ => key_str.clone(),
                     };
-                    let id = TopicId::new(key_str);
-                    topics.insert(id, TopicName::new(name));
+                    let Ok(name) = TopicName::try_new(&name) else {
+                        continue;
+                    };
+                    let id = TopicId::from_name(&name);
+                    topics.insert(id, name);
                 }
             }
         }

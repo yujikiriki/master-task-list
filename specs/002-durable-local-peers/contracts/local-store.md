@@ -1,16 +1,31 @@
-# Contract: LocalStore / IndexedDB (Milestone 2)
+# Contract: LocalStore / durable browser storage (Milestone 2+)
 
 **Module**: `shell::store`
-**Technical Definition names**: LocalStore / IndexedDB (docs and code use the same names — no capability/type-name mismatch)
+**Technical Definition names**: LocalStore (docs and code use the same names — no capability/type-name mismatch)
+
+## Backends
+
+`LocalStore::open()` probes **IndexedDB** first with a write/read/delete cycle. If the probe fails (common under `file://` or privacy-hardened profiles), it falls back automatically to **pathname-scoped `localStorage`**:
+
+| Backend | When selected | Write semantics |
+|---------|---------------|-----------------|
+| IndexedDB | Probe succeeds | Async `readwrite` transaction; writes serialized (latest snapshot wins) |
+| localStorage | IndexedDB probe fails | Synchronous `setItem` of one JSON envelope (atomic from the page's perspective) |
+
+The fallback key is `master-task-list:v1:{fnv1a_hash(pathname)}` so two copies of the HTML at different absolute paths do not share storage. Reopening the **same** path restores the same record.
+
+Supported desktop targets for direct `file://` open: **Chromium-family** and **Firefox** normal (non-private) profiles. HTTP serving remains valid for harnesses but is not an application requirement.
 
 ## Schema
 
-One IndexedDB database, one object store, one record at a fixed key:
+### IndexedDB (primary)
+
+One database, one object store, one record at a fixed key:
 
 ```text
-Database:    "master-task-list"
+Database:     "master-task-list"
 Object store: "local_store"
-Record key:  fixed (single-record store; no multi-peer registry this milestone)
+Record key:   "local"
 
 Record:
   schema_version:     u32
@@ -19,11 +34,26 @@ Record:
   device_label:       string           # local nickname for the paired device
 ```
 
+### localStorage fallback
+
+One JSON value at the pathname-scoped key. Snapshot fields are base64-encoded; rotation semantics match IndexedDB:
+
+```text
+{
+  "schema_version": u32,
+  "current_snapshot": "<base64>",
+  "previous_snapshot": "<base64> | null",
+  "device_label": string
+}
+```
+
+Pure helpers `encode_fallback_record` / `decode_fallback_record` and `rotate_record` are native-testable (see `crates/shell/tests/recovery.rs`).
+
 ## Operations
 
 ### `open() -> Result<LocalStore, StoreError>`
 
-Opens (creating on first run) the database and object store. Effectful; wasm32-gated.
+Opens (creating on first run) the selected backend after probing. Effectful; wasm32-gated.
 
 ### `load() -> Result<Option<LocalStoreRecord>, StoreError>`
 
@@ -31,18 +61,19 @@ Reads the record. Returns `Ok(None)` on first run (no record ever written) — t
 
 ### `save_snapshot(bytes: &[u8], schema_version: u32) -> Result<(), StoreError>`
 
-One atomic `readwrite` transaction:
+Write-through from the app layer after every lasting local mutation and remote import.
 
-1. Read the existing record (if any).
-2. Write its `current_snapshot` (if present) into `previous_snapshot`.
-3. Write `bytes` into `current_snapshot`.
-4. Write `schema_version`.
+**IndexedDB**: one atomic `readwrite` transaction rotates `current_snapshot` → `previous_snapshot`, installs `bytes` as the new current, and updates `schema_version`. Concurrent calls queue; only the latest snapshot is written when a write is already in flight.
 
-Steps 2–4 commit together or not at all (research.md: "One atomic transaction satisfies 'write previous before current'"). Callers debounce calls to this operation (contracts unaffected by the debounce policy itself, which lives in `app`/`shell::store`'s scheduling wrapper, not in this transaction contract).
+**localStorage**: load existing record (if any), rotate via `rotate_record`, encode to JSON, `setItem` — completes synchronously before the caller's event handler returns.
 
 ### `save_device_label(label: &str) -> Result<(), StoreError>`
 
-Writes `device_label` only, independent of snapshot rotation. Not debounced (small, rare write).
+Writes `device_label` only, independent of snapshot rotation. Not debounced.
+
+### `persist_snapshot_sync` / `persist_device_label_sync`
+
+localStorage-backend-only synchronous variants used by the app for immediate durability on `file://`.
 
 ## Pure decision function
 
@@ -54,13 +85,25 @@ No I/O. Tries `CrdtDoc` import of `current` first, then `previous`. See data-mod
 
 ```text
 LocalStore.open() → LocalStore.load() → select_recovery(current, previous)
-  NoLocalState          → CrdtDoc::from_embedded_snapshot(SEED)         → no notice
+  NoLocalState          → CrdtDoc::from_embedded_snapshot(SEED)         → persist seed; no notice
   Loaded                → CrdtDoc::from_embedded_snapshot-shaped(current)  → no notice
   RecoveredFromPrevious → CrdtDoc::from_embedded_snapshot-shaped(previous) → recovery notice (FR-011)
-  Unrecoverable         → CrdtDoc::from_embedded_snapshot(SEED)         → recovery notice (FR-012)
+  Unrecoverable         → CrdtDoc::from_embedded_snapshot(SEED)         → persist seed; recovery notice (FR-012)
 ```
 
-"Load IndexedDB before rendering the canonical seed" (Technical Definition): the embedded seed is only ever rendered after this sequence has run and produced its outcome — never rendered first and then replaced.
+"Load durable storage before rendering the canonical seed": the embedded seed is only ever rendered after this sequence has run and produced its outcome — never rendered first and then replaced. On first boot the embedded seed is written immediately so the store never contains only an empty device-label row.
+
+## Storage status (UI contract)
+
+The shell exposes `#storageStatus` with three visible states:
+
+| State | Meaning |
+|-------|---------|
+| `Saved locally` | Last write-through completed |
+| `Saving…` | IndexedDB write in flight |
+| `Changes are not saved — …` | Quota, probe, decode, or backend failure; edits are in-memory only |
+
+`beforeunload` warns only while an IndexedDB write is still pending. The app does not rely on `pagehide`/`visibilitychange` to initiate the first write.
 
 ## Invariants
 
@@ -72,6 +115,11 @@ LocalStore.open() → LocalStore.load() → select_recovery(current, previous)
 
 | Case | Behavior |
 |------|----------|
-| IndexedDB unavailable/blocked (e.g. private browsing restrictions) | `open()` returns `Err`; boot proceeds as `NoLocalState` (embedded seed), matching M1's no-durability behavior rather than failing to load the app |
+| Both backends unavailable (probe/open failure) | Boot proceeds from embedded seed; `#storageStatus` shows changes will not survive reload; saves are no-ops |
+| IndexedDB unavailable but localStorage works | Automatic fallback; synchronous durability on `file://` |
+| Quota exceeded on either backend | `StoreError::QuotaExceeded`; visible unavailable status; no silent success |
+| Corrupt fallback JSON | `StoreError::DecodeFailed` on load; treated as absent record unless bytes partially parse |
 | `current_snapshot` bytes fail `CrdtDoc` import | `select_recovery` tries `previous_snapshot` next |
 | Both generations fail or are absent after a record existed | `Unrecoverable`; embedded seed used; distinct notice shown (FR-012) — never silently presented as real recovered data |
+
+Peer sessions still require fresh manual pairing after reload; WebRTC reconnection is out of scope for this contract.
