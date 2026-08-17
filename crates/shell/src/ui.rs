@@ -615,7 +615,7 @@ impl Ui {
 }
 
 /// Attach one-shot delegated listeners; `emit` receives UiEvents.
-pub fn bind_delegated<F>(document: &Document, mut emit: F)
+pub fn bind_delegated<F>(document: &Document, emit: F)
 where
     F: FnMut(UiEvent) + 'static,
 {
@@ -624,9 +624,10 @@ where
     // Search / filters (search is debounced to avoid full-list rebuild on every keystroke)
     let search_timer: std::rc::Rc<std::cell::RefCell<Option<i32>>> =
         std::rc::Rc::new(std::cell::RefCell::new(None));
-    let search_closure: std::rc::Rc<
-        std::cell::RefCell<Option<Closure<dyn FnMut()>>>,
-    > = std::rc::Rc::new(std::cell::RefCell::new(None));
+    type DebouncedClosure =
+        std::rc::Rc<std::cell::RefCell<Option<Closure<dyn FnMut()>>>>;
+    let search_closure: DebouncedClosure =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
 
     if let Some(search) = document.get_element_by_id("search") {
         let emit2 = emit.clone();
@@ -1083,7 +1084,7 @@ fn restore_label_focus(document: &Document, label: &Element, caret: u32) {
     let offset = caret.min(text_len);
     if let Some(text_node) = label.first_child() {
         let _ = range.set_start(&text_node, offset);
-        let _ = range.collapse();
+        range.collapse();
         let _ = selection.remove_all_ranges();
         let _ = selection.add_range(&range);
     }

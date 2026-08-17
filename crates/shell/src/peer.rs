@@ -71,7 +71,7 @@ pub struct PeerSession {
 
 impl PeerSession {
     pub fn new() -> Result<Self, String> {
-        let mut config = RtcConfiguration::new();
+        let config = RtcConfiguration::new();
         config.set_ice_servers(&Array::new());
         let pc = RtcPeerConnection::new_with_configuration(&config)
             .map_err(|e| format!("RTCPeerConnection failed: {e:?}"))?;
@@ -172,7 +172,7 @@ impl PeerSession {
         *self.pending_ice.borrow_mut() = Vec::new();
         self.collect_ice();
 
-        let mut init = RtcDataChannelInit::new();
+        let init = RtcDataChannelInit::new();
         init.set_ordered(true);
         let channel = self
             .pc
@@ -187,7 +187,7 @@ impl PeerSession {
             .ok()
             .and_then(|v| v.as_string())
             .ok_or_else(|| "offer missing sdp".to_string())?;
-        let mut desc = RtcSessionDescriptionInit::new(RtcSdpType::Offer);
+        let desc = RtcSessionDescriptionInit::new(RtcSdpType::Offer);
         desc.set_sdp(&offer_sdp);
         JsFuture::from(self.pc.set_local_description(&desc))
             .await
@@ -223,7 +223,7 @@ impl PeerSession {
             .set_ondatachannel(Some(on_data.as_ref().unchecked_ref()));
         on_data.forget();
 
-        let mut remote = RtcSessionDescriptionInit::new(RtcSdpType::Offer);
+        let remote = RtcSessionDescriptionInit::new(RtcSdpType::Offer);
         remote.set_sdp(&offer.sdp);
         JsFuture::from(self.pc.set_remote_description(&remote))
             .await
@@ -239,7 +239,7 @@ impl PeerSession {
             .ok()
             .and_then(|v| v.as_string())
             .ok_or_else(|| "answer missing sdp".to_string())?;
-        let mut local = RtcSessionDescriptionInit::new(RtcSdpType::Answer);
+        let local = RtcSessionDescriptionInit::new(RtcSdpType::Answer);
         local.set_sdp(&answer_sdp);
         JsFuture::from(self.pc.set_local_description(&local))
             .await
@@ -260,7 +260,7 @@ impl PeerSession {
         if answer.role != PairingRole::Answer {
             return Err("expected an answer pairing payload".into());
         }
-        let mut remote = RtcSessionDescriptionInit::new(RtcSdpType::Answer);
+        let remote = RtcSessionDescriptionInit::new(RtcSdpType::Answer);
         remote.set_sdp(&answer.sdp);
         JsFuture::from(self.pc.set_remote_description(&remote))
             .await

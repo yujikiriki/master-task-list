@@ -318,10 +318,9 @@ mod idb {
         }
         let bytes = if let Some(arr) = value.dyn_ref::<Uint8Array>() {
             arr.to_vec()
-        } else if let Some(buf) = value.dyn_ref::<js_sys::ArrayBuffer>() {
-            Uint8Array::new(buf).to_vec()
         } else {
-            return None;
+            let buf = value.dyn_ref::<js_sys::ArrayBuffer>()?;
+            Uint8Array::new(buf).to_vec()
         };
         if bytes.is_empty() {
             None
