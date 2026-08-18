@@ -5,14 +5,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use core::{decide, project, Command, TopicId, ViewParams};
+use core::interchange::Portfolio;
+use core::{decide, project, Command, TaskId, TopicId, ViewParams};
 use shell::crdt::{CrdtDoc, Origin};
 use shell::peer::{PeerSession, PeerStatus};
 use shell::{parse_frame, FRAME_SNAPSHOT, FRAME_UPDATE};
 use shell::store::{
     select_recovery, LocalStore, RecoveryOutcome, StorageStatus, StoreError, DEFAULT_DEVICE_LABEL,
 };
-use shell::ui::{bind_delegated, Ui, UiEvent};
+use shell::ui::{bind_delegated, ImportMode, Ui, UiEvent};
 use shell::{mint_task_id, now_millis};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
@@ -295,7 +296,134 @@ fn handle_event(app: &Rc<RefCell<Option<AppState>>>, ev: UiEvent) {
                 }
             });
         }
+        UiEvent::ExportJson => export_json(app),
+        UiEvent::ExportSnapshot => export_snapshot(app),
+        UiEvent::ImportJson { text, mode } => import_json(app, &text, mode),
+        UiEvent::RestoreSnapshot { bytes } => restore_snapshot(app, bytes),
     }
+}
+
+/// Read-only: does not apply ops, send to a peer, or persist (FR-004).
+fn export_json(app: &Rc<RefCell<Option<AppState>>>) {
+    let result = {
+        let slot = app.borrow();
+        let Some(state) = slot.as_ref() else {
+            return;
+        };
+        let json = core::interchange::export_json(&state.crdt.read_state());
+        state
+            .ui
+            .download_text("portfolio.json", "application/json", &json)
+    };
+    if let Err(e) = result {
+        set_error(app, format!("export failed: {e:?}"));
+    }
+}
+
+/// Read-only; also the backup artifact offered before Replace/Restore (FR-004, FR-010).
+fn export_snapshot(app: &Rc<RefCell<Option<AppState>>>) {
+    let result = {
+        let slot = app.borrow();
+        let Some(state) = slot.as_ref() else {
+            return;
+        };
+        let bytes = state.crdt.export_snapshot();
+        state
+            .ui
+            .download_bytes("snapshot.loro", "application/octet-stream", &bytes)
+    };
+    if let Err(e) = result {
+        set_error(app, format!("export failed: {e:?}"));
+    }
+}
+
+/// Validate before mutating live state (FR-011): a rejected import applies no
+/// ops, sends nothing, and persists nothing.
+fn import_json(app: &Rc<RefCell<Option<AppState>>>, text: &str, mode: ImportMode) {
+    let portfolio = match core::interchange::validate_json(text) {
+        Ok(p) => p,
+        Err(e) => {
+            set_error(app, e.to_string());
+            return;
+        }
+    };
+    match mode {
+        ImportMode::Merge => merge_portfolio(app, &portfolio),
+        ImportMode::Replace => replace_with_portfolio(app, &portfolio),
+    }
+}
+
+/// Merge: one `apply` commit through the existing Op pipeline, so imported
+/// tasks sync to a connected peer like any other lasting mutation (FR-006,
+/// FR-015). Existing tasks are never discarded.
+fn merge_portfolio(app: &Rc<RefCell<Option<AppState>>>, portfolio: &Portfolio) {
+    let mut slot = app.borrow_mut();
+    let Some(state) = slot.as_mut() else {
+        return;
+    };
+    let now = now_millis();
+    let ids: Vec<TaskId> = (0..portfolio.tasks.len()).map(|_| mint_task_id()).collect();
+    let current = state.crdt.read_state();
+    let ops = core::interchange::merge_ops(&current, portfolio, &ids, now);
+    match state.crdt.apply(&ops) {
+        Ok(update) => {
+            state.ui.clear_error();
+            if !update.is_empty() {
+                if let Some(peer) = state.peer.as_ref() {
+                    if peer.status().can_send_update() {
+                        let _ = peer.send_update(&update);
+                    }
+                }
+            }
+            drop(slot);
+            rerender(app);
+            write_through_persist(app);
+        }
+        Err(e) => {
+            state.ui.set_error(e.to_string());
+            drop(slot);
+            rerender(app);
+        }
+    }
+}
+
+/// Replace: build the candidate document, then swap — the live document is
+/// only touched after `to_task_state` succeeds (FR-007). A stale
+/// `selected_topic`/year is already treated as unset by `core::project`
+/// (Milestone 3), so no extra `ViewParams` reconciliation is needed here.
+fn replace_with_portfolio(app: &Rc<RefCell<Option<AppState>>>, portfolio: &Portfolio) {
+    let now = now_millis();
+    let candidate = CrdtDoc::from_task_state(&portfolio.to_task_state(now));
+    let mut slot = app.borrow_mut();
+    let Some(state) = slot.as_mut() else {
+        return;
+    };
+    state.crdt = candidate;
+    state.ui.clear_error();
+    drop(slot);
+    rerender(app);
+    write_through_persist(app);
+}
+
+/// Restore: validate (build the candidate doc) before touching live state
+/// (FR-011, FR-016); same whole-document swap as Replace.
+fn restore_snapshot(app: &Rc<RefCell<Option<AppState>>>, bytes: Vec<u8>) {
+    let candidate = match CrdtDoc::from_snapshot(&bytes) {
+        Ok(doc) => doc,
+        Err(e) => {
+            set_error(app, e.to_string());
+            return;
+        }
+    };
+    let mut slot = app.borrow_mut();
+    let Some(state) = slot.as_mut() else {
+        return;
+    };
+    state.crdt = candidate;
+    state.ui.clear_error();
+    drop(slot);
+    rerender(app);
+    write_through_persist(app);
 }
 
 fn apply_command(app: &Rc<RefCell<Option<AppState>>>, cmd: Command) {

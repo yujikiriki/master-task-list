@@ -1,11 +1,13 @@
-# Master Task List (Release 0.3)
+# Master Task List (Release 0.4)
 
 Local-first, peer-to-peer task portfolio that runs as **one self-contained HTML file**.
 Devices on the same LAN sync directly via WebRTC and manual SDP pairing payloads.
 
 Task state is **persisted locally** (IndexedDB when available; pathname-scoped `localStorage` fallback on `file://`) and recovered after a full browser close/reopen. If the latest snapshot is unreadable, the app falls back to the previous generation and shows a recovery notice.
 
-**Release 0.3** adds an editable topic taxonomy (create/rename topics, reclassify by bucket/year/topic), QR encoding around the same pairing payload when a browser supports it, and a short currently-connected list. **Copy/paste pairing remains the always-available path.**
+Release 0.3 added an editable topic taxonomy (create/rename topics, reclassify by bucket/year/topic), QR encoding around the same pairing payload when a browser supports it, and a short currently-connected list. **Copy/paste pairing remains the always-available path.**
+
+**Release 0.4** makes the portfolio portable outside browser storage: export a human-readable JSON copy or an exact `.loro` snapshot, import JSON as a **Merge** (adds to the current list) or a confirmed **Replace**, restore a snapshot, and create a portable backup before a risky change. Invalid imports leave the current document unchanged.
 
 ## Dependencies
 
@@ -86,12 +88,26 @@ Peer sync is unchanged from Milestone 1: full snapshot exchange on connect, incr
 - **QR pairing**: when `BarcodeDetector` and a camera are available, scan offer/answer QR codes; otherwise copy/paste the same JSON payloads
 - **Connected list**: one row with your local device nickname while linked
 
+## Import, export, and backup (M4)
+
+- **Export JSON**: a readable `master-task-list/v1` file with each task's text, completion, bucket, year, and topic, plus the topic taxonomy — a projection of the document, not canonical storage
+- **Export snapshot**: an exact, lossless `.loro` binary straight from the CRDT document; also the format used for a **backup** before a risky change
+- **Import JSON**: choose **Merge** (adds the imported tasks to the current list; same-name topics collapse; syncs to a connected peer like any other edit) or **Replace** (substitutes the whole list after an explicit confirmation, with a one-click backup offered first)
+- **Restore snapshot**: rebuilds the exact document from a `.loro` file, gated by the same confirmation as Replace
+- **Safe validation**: a missing, malformed, wrong-shape, unsupported-version, or truncated import is rejected as a whole — the active document, its topics, order, and your current filters are left exactly as they were, with a clear message
+
+## Milestone 4 non-goals
+
+- Automatic or scheduled backups, cloud/off-device backup storage
+- Importing foreign or third-party task formats, selective/partial per-task import
+- Undo/redo history beyond user-saved backups, export encryption
+- A second JSON schema version or a migration engine (only `master-task-list/v1` ships)
+
 ## Milestone 3 non-goals
 
 - Topic delete, topic merge, bucket create/rename
 - A `years` catalog in Loro (years remain task fields)
 - Signaling, STUN, TURN, or multi-peer registries
-- JSON import/export UI, undo/history UI
 
 ## Layout
 

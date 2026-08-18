@@ -8,8 +8,17 @@ use crate::store::StorageStatus;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{
-    Document, DragEvent, Element, Event, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement,
+    Blob, BlobPropertyBag, Document, DragEvent, Element, Event, File, FileReader,
+    HtmlAnchorElement, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement, Url,
 };
+
+/// Merge preserves existing tasks and adds imported ones; Replace substitutes
+/// the whole document after explicit confirmation (spec 004).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportMode {
+    Merge,
+    Replace,
+}
 
 #[derive(Clone, Debug)]
 pub enum UiEvent {
@@ -35,6 +44,15 @@ pub enum UiEvent {
     ScanNote(String),
     ScannedOffer(String),
     ScannedAnswer(String),
+    ExportJson,
+    ExportSnapshot,
+    ImportJson {
+        text: String,
+        mode: ImportMode,
+    },
+    RestoreSnapshot {
+        bytes: Vec<u8>,
+    },
 }
 
 pub struct Ui {
@@ -153,6 +171,35 @@ impl Ui {
         }
     }
 
+    /// Trigger a browser download of `text` as `filename` (research R9).
+    pub fn download_text(&self, filename: &str, mime: &str, text: &str) -> Result<(), JsValue> {
+        self.download_bytes(filename, mime, text.as_bytes())
+    }
+
+    /// Trigger a browser download of `bytes` as `filename`: build a `Blob`,
+    /// click a hidden anchor, revoke the object URL. No `core` involvement.
+    pub fn download_bytes(&self, filename: &str, mime: &str, bytes: &[u8]) -> Result<(), JsValue> {
+        let array = js_sys::Uint8Array::from(bytes);
+        let parts = js_sys::Array::new();
+        parts.push(&JsValue::from(array));
+        let opts = BlobPropertyBag::new();
+        opts.set_type(mime);
+        let blob = Blob::new_with_u8_array_sequence_and_options(&parts, &opts)?;
+        let url = Url::create_object_url_with_blob(&blob)?;
+
+        let anchor: HtmlAnchorElement = self.document.create_element("a")?.dyn_into()?;
+        anchor.set_href(&url);
+        anchor.set_download(filename);
+        anchor.style().set_property("display", "none").ok();
+        if let Some(body) = self.document.body() {
+            body.append_child(&anchor)?;
+            anchor.click();
+            body.remove_child(&anchor)?;
+        }
+        Url::revoke_object_url(&url)?;
+        Ok(())
+    }
+
     pub fn offer_input(&self) -> String {
         self.textarea_value("pair-offer-in")
     }
@@ -241,6 +288,30 @@ impl Ui {
             <select id="renameTopicSelect"></select>
             <input id="renameTopicName" type="text" placeholder="New name">
             <button id="renameTopic" type="button">Rename topic</button>
+          </div>
+        </div>
+      </details>
+    </section>
+    <section class="io-panel">
+      <details>
+        <summary>Import / Export / Backup</summary>
+        <div class="io-body">
+          <p class="io-help">Export a readable copy or an exact backup. Import merges into or replaces the current list; Replace and Restore ask for confirmation and offer to back up first.</p>
+          <div class="io-row">
+            <button id="exportJson" type="button">Export JSON</button>
+            <button id="exportSnapshot" type="button">Export snapshot (backup)</button>
+          </div>
+          <div class="io-row">
+            <label for="importFile">Import JSON</label>
+            <select id="importMode">
+              <option value="merge">Merge (add to current)</option>
+              <option value="replace">Replace (discard current)</option>
+            </select>
+            <input id="importFile" type="file" accept="application/json,.json">
+          </div>
+          <div class="io-row">
+            <label for="restoreFile">Restore snapshot</label>
+            <input id="restoreFile" type="file" accept=".loro,application/octet-stream">
           </div>
         </div>
       </details>
@@ -988,6 +1059,46 @@ where
         closure.forget();
     }
 
+    for (id, ev) in [
+        ("exportJson", UiEvent::ExportJson),
+        ("exportSnapshot", UiEvent::ExportSnapshot),
+    ] {
+        if let Some(btn) = document.get_element_by_id(id) {
+            let emit2 = emit.clone();
+            let event = ev.clone();
+            let closure = Closure::wrap(Box::new(move |_e: Event| {
+                emit2.borrow_mut()(event.clone());
+            }) as Box<dyn FnMut(Event)>);
+            btn.add_event_listener_with_callback("click", closure.as_ref().unchecked_ref())
+                .ok();
+            closure.forget();
+        }
+    }
+
+    if let Some(input) = document.get_element_by_id("importFile") {
+        let emit2 = emit.clone();
+        let doc = document.clone();
+        let closure = Closure::wrap(Box::new(move |ev: Event| {
+            submit_import_file(&doc, &ev, &emit2);
+        }) as Box<dyn FnMut(Event)>);
+        input
+            .add_event_listener_with_callback("change", closure.as_ref().unchecked_ref())
+            .ok();
+        closure.forget();
+    }
+
+    if let Some(input) = document.get_element_by_id("restoreFile") {
+        let emit2 = emit.clone();
+        let doc = document.clone();
+        let closure = Closure::wrap(Box::new(move |ev: Event| {
+            submit_restore_file(&doc, &ev, &emit2);
+        }) as Box<dyn FnMut(Event)>);
+        input
+            .add_event_listener_with_callback("change", closure.as_ref().unchecked_ref())
+            .ok();
+        closure.forget();
+    }
+
     for (id, event) in [
         ("scanOfferIn", UiScanEvent::Offer),
         ("scanOffer", UiScanEvent::Offer),
@@ -1345,6 +1456,152 @@ where
         }
         Err(e) => emit.borrow_mut()(UiEvent::ValidationFailed(e.to_string())),
     }
+}
+
+fn selected_file(ev: &Event) -> Option<File> {
+    let input = ev.target()?.dyn_into::<HtmlInputElement>().ok()?;
+    let files = input.files()?;
+    files.item(0)
+}
+
+fn clear_file_input(document: &Document, id: &str) {
+    if let Some(input) = document
+        .get_element_by_id(id)
+        .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+    {
+        input.set_value("");
+    }
+}
+
+/// Read `file` as text; `on_load` fires once with the decoded contents.
+fn read_file_as_text<F>(file: File, on_load: F)
+where
+    F: FnOnce(String) + 'static,
+{
+    let Ok(reader) = FileReader::new() else {
+        return;
+    };
+    let reader2 = reader.clone();
+    let closure = Closure::once(move |_ev: Event| {
+        if let Ok(result) = reader2.result() {
+            if let Some(text) = result.as_string() {
+                on_load(text);
+            }
+        }
+    });
+    reader.set_onload(Some(closure.as_ref().unchecked_ref()));
+    closure.forget();
+    reader.read_as_text(&file).ok();
+}
+
+/// Read `file` as bytes; `on_load` fires once with the decoded contents.
+fn read_file_as_bytes<F>(file: File, on_load: F)
+where
+    F: FnOnce(Vec<u8>) + 'static,
+{
+    let Ok(reader) = FileReader::new() else {
+        return;
+    };
+    let reader2 = reader.clone();
+    let closure = Closure::once(move |_ev: Event| {
+        if let Ok(result) = reader2.result() {
+            let array = js_sys::Uint8Array::new(&result);
+            let mut bytes = vec![0u8; array.length() as usize];
+            array.copy_to(&mut bytes);
+            on_load(bytes);
+        }
+    });
+    reader.set_onload(Some(closure.as_ref().unchecked_ref()));
+    closure.forget();
+    reader.read_as_array_buffer(&file).ok();
+}
+
+/// Merge emits immediately. Replace offers a backup, then requires an
+/// explicit confirmation before emitting (FR-007); cancelling emits nothing.
+fn submit_import_file<F>(document: &Document, ev: &Event, emit: &std::rc::Rc<std::cell::RefCell<F>>)
+where
+    F: FnMut(UiEvent) + 'static,
+{
+    let Some(file) = selected_file(ev) else {
+        return;
+    };
+    let mode = document
+        .get_element_by_id("importMode")
+        .and_then(|e| e.dyn_into::<HtmlSelectElement>().ok())
+        .map(|s| s.value())
+        .unwrap_or_else(|| "merge".to_owned());
+    let mode = if mode == "replace" {
+        ImportMode::Replace
+    } else {
+        ImportMode::Merge
+    };
+    let emit2 = emit.clone();
+    let doc = document.clone();
+    read_file_as_text(file, move |text| {
+        if mode == ImportMode::Replace {
+            let Some(window) = web_sys::window() else {
+                return;
+            };
+            if window
+                .confirm_with_message(
+                    "Back up the current list first? This downloads a snapshot before replacing.",
+                )
+                .unwrap_or(false)
+            {
+                emit2.borrow_mut()(UiEvent::ExportSnapshot);
+            }
+            let proceed = window
+                .confirm_with_message(
+                    "Replace will discard the current tasks and load the imported file. Continue?",
+                )
+                .unwrap_or(false);
+            if !proceed {
+                clear_file_input(&doc, "importFile");
+                return;
+            }
+        }
+        emit2.borrow_mut()(UiEvent::ImportJson { text, mode });
+        clear_file_input(&doc, "importFile");
+    });
+}
+
+/// Restore always confirms (and offers a backup first), same gate as Replace (FR-016).
+fn submit_restore_file<F>(
+    document: &Document,
+    ev: &Event,
+    emit: &std::rc::Rc<std::cell::RefCell<F>>,
+) where
+    F: FnMut(UiEvent) + 'static,
+{
+    let Some(file) = selected_file(ev) else {
+        return;
+    };
+    let emit2 = emit.clone();
+    let doc = document.clone();
+    read_file_as_bytes(file, move |bytes| {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        if window
+            .confirm_with_message(
+                "Back up the current list first? This downloads a snapshot before restoring.",
+            )
+            .unwrap_or(false)
+        {
+            emit2.borrow_mut()(UiEvent::ExportSnapshot);
+        }
+        let proceed = window
+            .confirm_with_message(
+                "Restoring will discard the current tasks and load the snapshot. Continue?",
+            )
+            .unwrap_or(false);
+        if !proceed {
+            clear_file_input(&doc, "restoreFile");
+            return;
+        }
+        emit2.borrow_mut()(UiEvent::RestoreSnapshot { bytes });
+        clear_file_input(&doc, "restoreFile");
+    });
 }
 
 #[derive(Clone, Copy)]

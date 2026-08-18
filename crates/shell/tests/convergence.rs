@@ -1,5 +1,6 @@
 //! Native dual-LoroDoc convergence tests (quickstart Scenario B).
 
+use core::interchange::{merge_ops, validate_json};
 use core::{
     decide, Bucket, Command, Field, Op, TaskId, TaskText, Timestamp, TopicId, TopicName, Year,
 };
@@ -293,4 +294,94 @@ fn concurrent_same_name_create_collapses_to_one_topic() {
     assert_eq!(a.read_state().topics, b.read_state().topics);
     assert!(a.read_state().topics.contains_key(&id));
     assert!(b.read_state().topics.contains_key(&id));
+}
+
+// --- Spec 004: lossless snapshot round-trip, backup, and invalid-import safety (T021, T024) ---
+
+#[test]
+fn snapshot_restore_reproduces_exact_state_and_still_converges() {
+    let a = base_doc();
+    let restored = CrdtDoc::from_snapshot(&a.export_snapshot()).unwrap();
+    assert_eq!(a.read_state(), restored.read_state());
+
+    // A further edit on `a` still converges into the restored replica.
+    let id = a.read_state().order[0].clone();
+    let ops = decide(
+        &a.read_state(),
+        Command::EditText {
+            id,
+            text: TaskText::try_new("Edited after restore").unwrap(),
+        },
+        Timestamp::from_millis(30),
+        TaskId::new("unused"),
+    )
+    .unwrap();
+    let update = a.apply(&ops).unwrap();
+    restored.import(&update, Origin::Remote).unwrap();
+    assert_eq!(a.read_state(), restored.read_state());
+}
+
+#[test]
+fn truncated_snapshot_errors_and_leaves_other_doc_usable() {
+    let a = base_doc();
+    let bytes = a.export_snapshot();
+    let truncated = &bytes[..bytes.len() / 2];
+
+    assert!(CrdtDoc::from_snapshot(truncated).is_err());
+
+    // A pre-populated "current" doc is unaffected by the failed restore attempt.
+    assert_eq!(a.read_state().tasks.len(), 1);
+    let ops = decide(
+        &a.read_state(),
+        Command::SetCompleted {
+            id: a.read_state().order[0].clone(),
+            completed: true,
+        },
+        Timestamp::from_millis(31),
+        TaskId::new("unused"),
+    )
+    .unwrap();
+    assert!(a.apply(&ops).is_ok());
+}
+
+#[test]
+fn rejected_json_import_never_reaches_apply() {
+    // A shell-seam guarantee: validate_json's Err means the caller never calls
+    // apply, so a pre-populated doc is left exactly as it was (FR-011/-013).
+    let a = base_doc();
+    let before = a.read_state();
+
+    let result = validate_json("not json");
+    assert!(result.is_err());
+    // No ops are ever produced for the caller to apply.
+    assert_eq!(a.read_state(), before);
+}
+
+// --- Spec 004: Merge syncs to a connected peer like any other mutation (T027) ---
+
+#[test]
+fn merge_ops_sync_to_a_connected_peer() {
+    let a = base_doc();
+    let b = CrdtDoc::from_embedded_snapshot(&a.export_snapshot()).unwrap();
+
+    let json = r#"{"schema":"master-task-list/v1","topics":["Taxes","Health"],"tasks":[
+        {"id":"file-id-ignored","text":"Imported task","completed":false,"bucket":"active","year":null,"topic":"Health"}
+    ]}"#;
+    let portfolio = validate_json(json).unwrap();
+    let fresh_ids = vec![TaskId::new("merged-1")];
+    let ops = merge_ops(
+        &a.read_state(),
+        &portfolio,
+        &fresh_ids,
+        Timestamp::from_millis(40),
+    );
+    let update = a.apply(&ops).unwrap();
+
+    b.import(&update, Origin::Remote).unwrap();
+    let b_state = b.read_state();
+    assert!(b_state.tasks.contains_key(&TaskId::new("merged-1")));
+    let merged_task = b_state.tasks.get(&TaskId::new("merged-1")).unwrap();
+    assert_eq!(merged_task.text.as_str(), "Imported task");
+    // "Taxes" (pre-existing) collapses; "Health" is new — two topics total, not three.
+    assert_eq!(b_state.topics.len(), 2);
 }

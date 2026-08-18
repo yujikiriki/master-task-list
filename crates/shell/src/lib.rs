@@ -29,7 +29,7 @@ pub use peer::PeerSession;
 #[cfg(target_arch = "wasm32")]
 pub use peer::PeerStatus;
 #[cfg(target_arch = "wasm32")]
-pub use ui::{bind_delegated, Ui, UiEvent};
+pub use ui::{bind_delegated, ImportMode, Ui, UiEvent};
 
 /// Mint a new TaskId in the shell (RNG lives here, not in core).
 ///

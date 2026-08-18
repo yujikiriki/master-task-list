@@ -94,6 +94,14 @@ web-sys = { version = "0.3", features = [
     "MediaTrackConstraints",
     "Storage",
     "BeforeUnloadEvent",
+    "Blob",
+    "BlobPropertyBag",
+    "Url",
+    "HtmlAnchorElement",
+    "File",
+    "FileList",
+    "FileReader",
+    "ProgressEvent",
 ] }
 
 [profile.release]
